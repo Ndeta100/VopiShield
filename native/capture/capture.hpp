@@ -2,6 +2,7 @@
 #include "masks.hpp"
 #include "output.hpp"
 #include "share.hpp"
+#include "watch.hpp"
 #include <array>
 
 namespace wgc {
@@ -23,6 +24,7 @@ struct Capture {
     Size size{};
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11DeviceContext1> painter;
     ComPtr<ID3D11Query> fence;
     ComPtr<IInspectable> runtime;
     ComPtr<Item> item;
@@ -38,8 +40,12 @@ struct Capture {
     // Never export this texture. It also lets a stationary window be remasked.
     ComPtr<ID3D11Texture2D> latest;
     std::vector<D3D11_BOX> visible;
+    // Null while automatic hiding is off.
+    std::unique_ptr<Watch> watch;
+    std::vector<D3D11_RECT> found;
+    uint32_t hidden{};
     uint32_t version{};
-    bool dirty{}, previewDirty{};
+    bool dirty{}, previewDirty{}, watched{};
 
     void configure(uint32_t revision, const Mask *masks, size_t count) {
         if (!revision || revision != version + 1)
@@ -47,6 +53,21 @@ struct Capture {
         visible = visibleAreas(size, masks, count);
         version = revision;
         dirty = true;
+    }
+    // Applies to the current picture as well, so a still window is checked too.
+    void hide(detect::Rules rules) {
+        if (!rules.emails && !rules.cards && !rules.keys && rules.words.empty()) {
+            watch.reset();
+            found.clear();
+            hidden = 0;
+            dirty = latest != nullptr;
+        } else if (watch) {
+            watch->detector.setRules(std::move(rules));
+        } else {
+            watch = std::make_unique<Watch>(device.Get(), size, std::move(rules));
+            if (latest)
+                watch->submit(context.Get(), latest.Get());
+        }
     }
     ~Capture() {
         close(session.Get());
@@ -60,7 +81,7 @@ struct Capture {
             !IsWindowVisible(window) || IsIconic(window))
             throw E_HANDLE;
     }
-    void start(HWND target) {
+    void start(HWND target, detect::Rules rules) {
         window = target;
         thread = GetWindowThreadProcessId(window, &process);
         validate();
@@ -75,6 +96,7 @@ struct Capture {
         check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
                                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
                                 device.GetAddressOf(), nullptr, context.GetAddressOf()));
+        check(context.As(&painter));
         ComPtr<IDXGIDevice> dxgi;
         check(device.As(&dxgi));
         check(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), runtime.GetAddressOf()));
@@ -96,6 +118,8 @@ struct Capture {
         check(device->CreateTexture2D(&desc, nullptr, masked.GetAddressOf()));
         check(device->CreateRenderTargetView(masked.Get(), nullptr, maskedTarget.GetAddressOf()));
         check(device->CreateShaderResourceView(masked.Get(), nullptr, maskedView.GetAddressOf()));
+        // Before the first frame, so that nothing is ever shown unchecked.
+        hide(std::move(rules));
         check(session->StartCapture());
     }
     void allocate(Slot &slot, UINT width, UINT height, bool program = false) {
@@ -136,10 +160,16 @@ struct Capture {
         if (desc.Width != UINT(size.width) || desc.Height != UINT(size.height) ||
             desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
             throw E_INVALIDARG;
-        if (!latest) {
+        if (watch) {
+            watch->submit(context.Get(), texture.Get());
+            return;
+        }
+        // A picture that was watched may still be in use there.
+        if (!latest || watched) {
             desc.BindFlags = desc.MiscFlags = desc.CPUAccessFlags = 0;
             desc.Usage = D3D11_USAGE_DEFAULT;
-            check(device->CreateTexture2D(&desc, nullptr, latest.GetAddressOf()));
+            check(device->CreateTexture2D(&desc, nullptr, latest.ReleaseAndGetAddressOf()));
+            watched = false;
         }
         context->CopyResource(latest.Get(), texture.Get());
         dirty = true;
@@ -152,9 +182,21 @@ struct Capture {
     // when the renderer has not returned its preview slots.
     void acquire(HeldFrame &held) {
         validate();
-        check(pool->Next(held.frame.GetAddressOf()));
+        // A frame that cannot be checked yet stays in the pool.
+        if (!watch || watch->ready())
+            check(pool->Next(held.frame.GetAddressOf()));
         if (held.frame)
             refresh(held.frame.Get());
+        // Only a picture whose text was checked replaces the current one.
+        if (watch)
+            if (const auto seen = watch->poll(context.Get())) {
+                latest = seen->picture;
+                watched = dirty = true;
+                hidden = seen->hidden;
+                found.clear();
+                for (const auto &box : seen->boxes)
+                    found.push_back({box.left, box.top, box.right, box.bottom});
+            }
         if (!dirty || !latest)
             return;
         // Clear even reused slots before copying exclusively permitted pixels.
@@ -163,6 +205,9 @@ struct Capture {
         for (const auto &box : visible)
             context->CopySubresourceRegion(masked.Get(), 0, box.left, box.top, 0, latest.Get(), 0,
                                            &box);
+        // Nothing reads this texture before the covers below are drawn.
+        if (!found.empty())
+            painter->ClearView(maskedTarget.Get(), black, found.data(), UINT(found.size()));
         dirty = false;
         previewDirty = true;
     }

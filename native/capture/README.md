@@ -12,7 +12,7 @@ VopiCapture.node runs on a worker thread in the Electron main process. It accept
 
 ## Mask edits
 
-The main process validates up to 64 rectangles and encodes a little-endian 32-bit revision followed by 32-bit left, top, right and bottom bounds. C++ checks the packet and revision, removes preview letterboxing, rounds outwards and pads each interior edge by one source pixel. It subtracts the rectangles from the full source area once per edit. The native mask target starts black. Only the resulting disjoint boxes are copied from the private texture. No source pixels are read back to CPU memory by the mask code.
+The main process validates up to 64 rectangles and encodes a little-endian 32-bit revision followed by 32-bit left, top, right and bottom bounds. C++ checks the packet and revision, removes preview letterboxing, rounds outwards and pads each interior edge by one source pixel. It subtracts the rectangles from the full source area once per edit. The native mask target starts black. Only the resulting disjoint boxes are copied from the private texture. No source pixels are read back to CPU memory by the mask code. With automatic hiding, a gray copy is read back for [text detection](../detect/README.md) and never leaves the process.
 
 The private texture allows changes even if the source is stationary. During an edit the preview is covered and recording stays disabled until preload accepts a frame matching the new revision. A failed edit or a 2.5-second acknowledgement timeout disconnects the source. Initial preview and removing all masks intentionally show the whole selected window.
 
@@ -30,7 +30,7 @@ This is an internal feed for the standalone recorder. The native addon runs on a
 
 The target is Windows 11 x64, SDR, hardware D3D11 and a compatible Electron GPU adapter. Sources are bounded to 8192 pixels per side and 16,777,216 pixels total. The worker polls about 30 times per second. A static window may have no new frames. A successful poll heartbeat measures worker responsiveness only. A 6-second startup deadline and 1.25-second health timeout are separate from the 250 ms recording guard.
 
-The renderer receives window textures with the current manual masks applied. Sensitive content outside those areas remains visible. Protected output for other hosts is future work. Do not share the VopiShield window as a substitute for protected output.
+The renderer receives window textures with manual masks and automatic covers applied. Sensitive content outside both remains visible. Protected output for other hosts is future work. Do not share the VopiShield window as a substitute for protected output.
 
 ## Build and verification
 

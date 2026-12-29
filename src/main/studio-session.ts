@@ -1,6 +1,8 @@
 import type { CoverReason, RecordingInfo } from '../shared/ipc'
 import {
+  DEFAULT_HIDING,
   outputSchema,
+  type Hiding,
   type Mask,
   type OutputTarget,
   type VideoSettings,
@@ -21,7 +23,12 @@ import type { NativeRecorder } from './recording/native-recorder'
 /** Everything with a side effect, so the approval rules can be unit tested. */
 export interface StudioDependencies {
   guard: Pick<GuardClient, 'request' | 'status'>
-  startCapture(hwnd: number, id: number, onLoss: () => void): WindowCapture
+  startCapture(
+    hwnd: number,
+    id: number,
+    hiding: Hiding,
+    onLoss: () => void,
+  ): WindowCapture
   startRecorder(options: {
     destination: string | null
     codec: Sink
@@ -74,6 +81,8 @@ export class StudioSession {
   readonly #deps: StudioDependencies
   #capture: WindowCapture | null = null
   #windowId: number | null = null
+  /** Everything is hidden until the dashboard says otherwise. */
+  #hiding = DEFAULT_HIDING
   #route: Route | null = null
   readonly #recorders = new Map<OutputTarget, NativeRecorder>()
   readonly #broker = new FrameBroker((session, size) =>
@@ -124,7 +133,7 @@ export class StudioSession {
       return false
     this.disconnect()
     this.#windowId = hwnd
-    this.#capture = this.#deps.startCapture(hwnd, id, () => {
+    this.#capture = this.#deps.startCapture(hwnd, id, this.#hiding, () => {
       this.disconnect()
       void this.#deps.guard.request('C')
       this.#deps.notifyCaptureLost(id)
@@ -135,6 +144,11 @@ export class StudioSession {
   updateMasks(id: number, revision: number, masks: Mask[]): boolean {
     if (!this.#capture || !this.#deps.guard.status.online) return false
     return this.#capture.update(id, revision, masks)
+  }
+
+  setHiding(rules: Hiding): void {
+    this.#hiding = rules
+    this.#capture?.hide(rules)
   }
 
   async cover(): Promise<void> {

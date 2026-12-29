@@ -21,7 +21,7 @@ function hint({ applying, masks }: StudioState): string {
     return `${MAX_MASKS} areas in use. Remove one to add another.`
   if (masks.length)
     return 'Drag an area to move it, or an edge to resize it. Areas stay in place when the page scrolls.'
-  return 'Nothing is hidden yet. Drag over the preview to black something out, also while recording.'
+  return 'Drag over the preview to black out anything else, also while recording.'
 }
 
 /** True when the source is visible here and no mask update is in flight. */
@@ -33,7 +33,7 @@ export function MaskPanel({ controller, state }: Props) {
   const locked = !canEditMasks(state)
   return (
     <>
-      <h2>Hidden areas</h2>
+      <h2>Your own areas</h2>
       <p>{hint(state)}</p>
       <div className="list">
         {masks.map((_, index) => (

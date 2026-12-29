@@ -2,6 +2,7 @@ import { ipcMain, shell, type BrowserWindow } from 'electron'
 import { z } from 'zod'
 import type { IpcChannel, IpcEvents, IpcRequests } from '../shared/ipc'
 import {
+  hidingSchema,
   idSchema,
   masksSchema,
   outputSchema,
@@ -19,6 +20,7 @@ const payloads = {
   select: z.tuple([z.int().nonnegative(), idSchema]),
   disconnect: z.tuple([]),
   masks: z.tuple([idSchema, idSchema.max(0xffffffff), masksSchema]),
+  hiding: z.tuple([hidingSchema]),
   status: z.tuple([]),
   cover: z.tuple([]),
   preview: z.tuple([z.boolean()]),
@@ -61,6 +63,7 @@ export function registerIpc(
     },
     disconnect: () => studio.disconnect(),
     masks: (id, revision, masks) => studio.updateMasks(id, revision, masks),
+    hiding: (rules) => studio.setHiding(rules),
     status: () => guard.status,
     cover: () => studio.cover(),
     preview: (demo) => studio.preview(demo),

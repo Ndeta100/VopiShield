@@ -11,12 +11,15 @@ const Command = {
   configure: 4,
   output: 5,
   resize: 6,
+  hide: 7,
 } as const
 
 const POLL_INTERVAL_MS = 33
 const HEALTH_INTERVAL_MS = 200
+/** Sent instead of a count when Windows cannot read text here. */
+const CANNOT_READ = 0xffffffff
 
-const { hwnd, addon } = workerData as CaptureWorkerData
+const { hwnd, addon, hiding } = workerData as CaptureWorkerData
 const capture = createRequire(import.meta.url)(addon) as (
   command: number,
   value: number | Buffer,
@@ -34,6 +37,7 @@ function decode(packet: Buffer) {
     revision: packet.readUInt32LE(12),
     handle: packet.subarray(16, 24),
     name: packet.subarray(24, 40).toString('hex'),
+    hidden: packet.readUInt32LE(40),
   }
 }
 
@@ -45,7 +49,21 @@ let previewPaused = false
 // separately so a stuck driver or worker cannot look like an idle window.
 let lastHealth = 0
 
-capture(Command.start, hwnd)
+let hiddenCount: number | null = 0
+function reportHidden(count: number) {
+  const value = count === CANNOT_READ ? null : count
+  if (value === hiddenCount) return
+  hiddenCount = value
+  post({ type: 'hidden', count: value })
+}
+/** Frames keep the last warning: they always count zero without a reader. */
+function reportFrame(count: number) {
+  if (hiddenCount !== null) reportHidden(count)
+}
+
+// The rules come first, so the first frame is already checked.
+capture(Command.hide, Buffer.from(hiding))
+reportHidden(capture(Command.start, hwnd).readUInt32LE(40))
 const timer = setInterval(() => {
   if (transferring || previewPaused) return
   const texture = decode(capture(Command.poll, 0))
@@ -60,6 +78,7 @@ const timer = setInterval(() => {
   lastHealth = now
   transferring = true
   const { width, height, slot, revision, handle } = texture
+  reportFrame(texture.hidden)
   post({ type: 'preview', width, height, slot, revision, handle })
 }, POLL_INTERVAL_MS)
 
@@ -92,6 +111,12 @@ port.on('message', (message: ToWorker) => {
     }
     case 'masks':
       capture(Command.configure, Buffer.from(message.data))
+      break
+    case 'hiding':
+      hiddenCount = 0
+      reportHidden(
+        capture(Command.hide, Buffer.from(message.data)).readUInt32LE(40),
+      )
       break
     case 'release':
       capture(Command.release, message.slot)

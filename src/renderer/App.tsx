@@ -14,6 +14,7 @@ import {
 import type { WindowChoice } from '../shared/ipc'
 import { useAppearance } from './lib/appearance'
 import { Dock } from './studio/Dock'
+import { HidingPanel } from './studio/HidingPanel'
 import { MaskPanel } from './studio/MaskPanel'
 import { PreviewStage } from './studio/PreviewStage'
 import { SettingsPanel } from './studio/SettingsPanel'
@@ -69,7 +70,12 @@ export function App({ controller }: { controller: StudioController }) {
   }
 
   const panels: Record<Tab, ReactNode> = {
-    areas: <MaskPanel controller={controller} state={state} />,
+    areas: (
+      <>
+        <HidingPanel controller={controller} state={state} />
+        <MaskPanel controller={controller} state={state} />
+      </>
+    ),
     share: <SharePanel controller={controller} state={state} />,
     settings: (
       <SettingsPanel

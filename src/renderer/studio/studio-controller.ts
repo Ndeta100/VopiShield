@@ -12,8 +12,10 @@ import {
   MAX_MASKS,
 } from '../../shared/limits'
 import {
+  DEFAULT_HIDING,
   DEFAULT_VIDEO_SETTINGS,
   SHARE_TARGETS,
+  type Hiding,
   type Mask,
   type OutputTarget,
   type ShareTarget,
@@ -28,7 +30,12 @@ import {
   paint,
   type Point,
 } from '../lib/frames'
-import { loadSettings, saveSettings } from '../lib/settings-storage'
+import {
+  loadHiding,
+  loadSettings,
+  saveHiding,
+  saveSettings,
+} from '../lib/settings-storage'
 import { DemoRecorder } from './demo-recorder'
 import { adjust, grab, MIN_MASK_SIZE, nudge, type Grip } from './mask-geometry'
 
@@ -56,6 +63,10 @@ export interface StudioState {
   online: boolean
   shortcut: boolean
   settings: VideoSettings
+  /** What is found and hidden without drawing an area. */
+  hiding: Hiding
+  /** Texts hidden now. Null when Windows cannot read text. */
+  hidden: number | null
   /** The file being recorded. */
   info: RecordingInfo | null
   shares: Readonly<Record<ShareTarget, SharePhase>>
@@ -80,6 +91,8 @@ export const INITIAL_STATE: StudioState = {
   online: false,
   shortcut: false,
   settings: DEFAULT_VIDEO_SETTINGS,
+  hiding: DEFAULT_HIDING,
+  hidden: 0,
   info: null,
   shares: { live: 'off', camera: 'off', sound: 'off' },
   speakers: [],
@@ -208,7 +221,10 @@ export class StudioController {
       canvas.height = CANVAS_HEIGHT
     }
     drawCover(context2d(this.#output))
-    this.#set({ settings: loadSettings() })
+    const hiding = loadHiding()
+    this.#set({ settings: loadSettings(), hiding })
+    void this.#api.setHiding(hiding)
+    const offHidden = this.#api.onHidden((hidden) => this.#set({ hidden }))
     this.#api.status().then(
       ({ online, shortcut }) => this.#set({ online, shortcut }),
       () => this.#set({ online: false, shortcut: false }),
@@ -226,6 +242,7 @@ export class StudioController {
       this.#onCover(reason, session),
     )
     return () => {
+      offHidden()
       offLoss()
       offEnded()
       offCover()
@@ -304,6 +321,14 @@ export class StudioController {
     const settings = { ...this.#state.settings, ...change }
     this.#set({ settings })
     saveSettings(settings)
+  }
+
+  /** Applies at once, also while recording. */
+  updateHiding(change: Partial<Hiding>): void {
+    const hiding = { ...this.#state.hiding, ...change }
+    this.#set({ hiding })
+    saveHiding(hiding)
+    void this.#api.setHiding(hiding)
   }
 
   /** Adds a mask in the middle, ready to be moved and resized. */

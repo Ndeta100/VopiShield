@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { app, dialog, type BrowserWindow } from 'electron'
 import type { CaptureWorkerData } from './capture/messages'
 import createCaptureWorker from './capture/capture-worker?nodeWorker'
+import { encodeHiding } from './capture/hiding-packet'
 import { startWindowCapture } from './capture/window-capture'
 import { launchGuard, type GuardClient } from './guard/guard-client'
 import { registerIpc, sendEvent } from './ipc'
@@ -68,10 +69,17 @@ function createStudio(
         destination,
         createProbe(paths.recorder, paths.ffmpeg, planOf),
       ),
-    startCapture: (hwnd, id, onLoss) => {
-      const workerData: CaptureWorkerData = { hwnd, addon: paths.capture }
+    startCapture: (hwnd, id, hiding, onLoss) => {
+      const workerData: CaptureWorkerData = {
+        hwnd,
+        addon: paths.capture,
+        hiding: encodeHiding(hiding),
+      }
       const worker = createCaptureWorker({ workerData })
-      return startWindowCapture(worker, parent.webContents, id, onLoss)
+      return startWindowCapture(worker, parent.webContents, id, {
+        onLoss,
+        onHidden: (count) => sendEvent(parent, 'hidden', count),
+      })
     },
     startRecorder: (options) => {
       logger.info('Output with', options.codec, options.video)

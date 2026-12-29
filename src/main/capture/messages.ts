@@ -8,6 +8,8 @@ export interface Ticket {
 export interface CaptureWorkerData {
   hwnd: number
   addon: string
+  /** See encodeHiding. */
+  hiding: Uint8Array
 }
 
 export type ToWorker =
@@ -17,6 +19,7 @@ export type ToWorker =
   | { type: 'pause-preview'; paused: boolean }
   | { type: 'output'; ticket: Ticket; size: Size; revision: number }
   | { type: 'masks'; data: Uint8Array }
+  | { type: 'hiding'; data: Uint8Array }
   | { type: 'release'; slot: number }
 
 interface Texture extends Size {
@@ -27,6 +30,8 @@ interface Texture extends Size {
 export type FromWorker =
   /** The driver answered a poll but the window has not changed. */
   | { type: 'healthy' }
+  /** Null when Windows cannot read text on this computer. */
+  | { type: 'hidden'; count: number | null }
   | { type: 'denied'; ticket: Ticket; revision: number }
   | ({ type: 'preview'; handle: Uint8Array } & Texture)
   | ({ type: 'output'; ticket: Ticket; name: string } & Texture)

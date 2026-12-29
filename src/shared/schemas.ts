@@ -45,6 +45,21 @@ export const maskSchema = z
 export type Mask = z.infer<typeof maskSchema>
 export const masksSchema = z.array(maskSchema).max(MAX_MASKS)
 
+/** What VopiShield finds and hides by itself. */
+export const hidingSchema = z.strictObject({
+  emails: z.boolean(),
+  cards: z.boolean(),
+  keys: z.boolean(),
+  words: z.array(z.string().trim().min(2).max(64)).max(50),
+})
+export type Hiding = z.infer<typeof hidingSchema>
+export const DEFAULT_HIDING: Hiding = {
+  emails: true,
+  cards: true,
+  keys: true,
+  words: [],
+}
+
 /** Outputs that other apps can use while VopiShield runs. */
 export const SHARE_TARGETS = ['live', 'camera', 'sound'] as const
 export type ShareTarget = (typeof SHARE_TARGETS)[number]

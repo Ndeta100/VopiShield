@@ -7,8 +7,9 @@ Select a window, draw opaque privacy masks, then record it locally or share it t
 Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture module and native recorder. It installs missing dependencies including FFmpeg and builds missing components. See [development setup](CONTRIBUTING.md) for the Windows build tools.
 
 1. **Choose a window.** Only that window is recorded, never the rest of your screen.
-2. **Drag over anything you want to hide.** It turns black in the video. **Hide an area** does the same with one click. You can add, move or remove areas while recording too.
-3. **Record**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
+2. **Private text is hidden for you**: email addresses, card numbers, passwords and keys. Add names or other words under **Hide automatically**.
+3. **Drag over anything else you want to hide.** It turns black in the video. **Hide an area** does the same with one click. You can add, move or remove areas while recording too.
+4. **Record**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
 
 If the window is closed, minimized or resized, the recording stops and is saved at that point. **Shield now**, or **Ctrl + Shift + F9**, blacks out the whole picture until you choose **Review window** and **Resume output**. After a short stall of the computer the picture goes dark and continues by itself.
 
@@ -29,6 +30,12 @@ Choose a window, hide what you need to, then open the **Share** tab. Everything 
 - Meeting apps often mirror your own view of a camera. Other people see it the right way round.
 - Windows silences a capture together with the app it comes from. Shared sound therefore plays on a second device instead of your usual speakers, where you would hear it twice.
 
+## Hide automatically
+
+VopiShield reads the window on this computer and covers private text before a picture reaches a recording, the camera or the live window. The covers follow the text while you scroll. Nothing is saved or sent anywhere. Turn each kind on or off in the **Areas** tab, also while recording.
+
+No detection finds everything. In our tests with generated pages it hid more than 99% of the private texts. Watch the preview, and draw an area over anything that must never show. Text on photos, in moving video, and text that is still being typed can be visible. Checking adds a few hundredths of a second of delay. [How it works](native/detect/README.md)
+
 ## Masks and sound
 
 - Drag an area to move it, or its edge to resize it. With the keyboard, select it in the list and use the arrow keys, with **Shift** to resize.
@@ -38,7 +45,7 @@ Choose a window, hide what you need to, then open the **Share** tab. Everything 
 
 ## Limits
 
-Use dummy information first. Masks stay at fixed coordinates. Scrolling, internal layout changes and in-window notifications can expose content outside a mask. Source loss or detected capture size change disconnects the preview and requests a cover. Stop the recording before choosing another window. The camera and live window can switch, and stay covered until you approve the new one.
+Use dummy information first. Areas you draw stay at fixed coordinates. Scrolling, internal layout changes and in-window notifications can expose content outside them. Automatic hiding can miss private text. Source loss or detected capture size change disconnects the preview and requests a cover. Stop the recording before choosing another window. The camera and live window can switch, and stay covered until you approve the new one.
 
 The native recorder keeps writing a dark cover when the interface stalls or approvals stop. Its watchdog targets 250 ms. GPU load, buffering and encoder delays can affect timing. Longer freezes can disconnect preview and require a new window selection. Crashes can leave partial files. The demo needs a responsive interface. Other apps’ screen shares remain unchanged.
 

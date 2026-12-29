@@ -1,24 +1,40 @@
 import {
+  DEFAULT_HIDING,
   DEFAULT_VIDEO_SETTINGS,
+  hidingSchema,
   videoSettingsSchema,
+  type Hiding,
   type VideoSettings,
 } from '../../shared/schemas'
 
-const KEY = 'video-settings'
+const VIDEO = 'video-settings'
+const HIDING = 'hiding'
 
-export function loadSettings(): VideoSettings {
+function load<T>(
+  key: string,
+  schema: { parse(value: unknown): T },
+  fallback: T,
+): T {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null')
-    return videoSettingsSchema.parse(saved)
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    return schema.parse(saved)
   } catch {
-    return DEFAULT_VIDEO_SETTINGS
+    return fallback
   }
 }
-
-export function saveSettings(settings: VideoSettings): void {
+function save(key: string, value: unknown): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(settings))
+    localStorage.setItem(key, JSON.stringify(value))
   } catch {
     // Storage is optional: the settings still apply to this session.
   }
 }
+
+export const loadSettings = (): VideoSettings =>
+  load(VIDEO, videoSettingsSchema, DEFAULT_VIDEO_SETTINGS)
+export const saveSettings = (settings: VideoSettings): void =>
+  save(VIDEO, settings)
+
+export const loadHiding = (): Hiding =>
+  load(HIDING, hidingSchema, DEFAULT_HIDING)
+export const saveHiding = (hiding: Hiding): void => save(HIDING, hiding)

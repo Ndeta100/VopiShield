@@ -43,6 +43,10 @@ struct OutputPass {
                             linearClamp, v.uv + (float2(x, y) - 1.5) / 4 * shrink * texel, 0).rgb;
                 return float4(sum / 16, 1);
             }
+            // Brightness only: enough to read text.
+            float4 grayPixel(V v) : SV_TARGET {
+                return dot(masked.Load(int3(v.pos.xy, 0)).rgb, float3(0.299, 0.587, 0.114));
+            }
         )";
         ComPtr<ID3DBlob> code;
         ComPtr<ID3DBlob> errors;

@@ -1,4 +1,4 @@
-import type { Mask, OutputTarget, VideoSettings } from './schemas'
+import type { Hiding, Mask, OutputTarget, VideoSettings } from './schemas'
 import type { VideoPlan } from './video-plan'
 
 export interface GuardStatus {
@@ -35,6 +35,8 @@ export interface IpcRequests {
     args: [id: number, revision: number, masks: Mask[]]
     result: boolean
   }
+  /** What to find and hide, now and for every window chosen later. */
+  hiding: { args: [rules: Hiding]; result: void }
   status: { args: []; result: GuardStatus }
   cover: { args: []; result: void }
   preview: { args: [demo: boolean]; result: number | null }
@@ -70,6 +72,8 @@ export type IpcChannel = keyof IpcRequests
 export interface IpcEvents {
   'capture-lost': [id: number]
   cover: [reason: CoverReason, session: number]
+  /** Texts hidden right now. Null when Windows cannot read text. */
+  hidden: [count: number | null]
   /** An output stopped by itself, or its window was closed. */
   ended: [target: OutputTarget]
 }
@@ -80,6 +84,7 @@ export interface ShieldApi {
   select(index: number): Promise<boolean>
   disconnect(): Promise<void>
   setMasks(masks: Mask[]): Promise<boolean>
+  setHiding(rules: Hiding): Promise<void>
   status(): Promise<GuardStatus>
   cover(): Promise<void>
   preview(demo: boolean): Promise<number | null>
@@ -101,5 +106,6 @@ export interface ShieldApi {
   update(): Promise<UpdateResult>
   onLoss(listener: () => void): () => void
   onEnded(listener: (target: OutputTarget) => void): () => void
+  onHidden(listener: (count: number | null) => void): () => void
   onCover(listener: (reason: CoverReason, session: number) => void): () => void
 }

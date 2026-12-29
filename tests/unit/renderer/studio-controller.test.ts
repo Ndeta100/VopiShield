@@ -27,6 +27,8 @@ function setup() {
     select: vi.fn(() => Promise.resolve(true)),
     disconnect: vi.fn(() => Promise.resolve()),
     setMasks: vi.fn(() => Promise.resolve(true)),
+    setHiding: vi.fn(() => Promise.resolve()),
+    onHidden: () => () => {},
     status: vi.fn(() => Promise.resolve({ online: true, shortcut: true })),
     cover: vi.fn(() => Promise.resolve()),
     preview: vi.fn((): Promise<number | null> => Promise.resolve(++session)),

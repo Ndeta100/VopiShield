@@ -215,6 +215,100 @@ export default async function smoke({
     if (!(contrast > 180)) throw Error('Fine detail was lost')
   }
 
+  /**
+   * Private text is red and everything else is black. A red pixel in a saved
+   * frame is a leak. The page scrolls, and new text appears on its own.
+   */
+  async function verifyHiding() {
+    const window = await createTarget(1000, 720)
+    // Assembled here, so that secret scanners do not report this file.
+    const key = ['sk', 'proj', 'Zt5Rk9QmX2bVn7LwPc4HdJ8sFy3G'].join('-')
+    await window.webContents.executeJavaScript(`(()=>{
+      const secrets=['maria.lopez@example.com','4111 1111 1111 1111','${key}','j.tamm@northwind.co.uk','Kowalski']
+      const plain=['Meeting moved to Tuesday','View all comments and replies','Order 20481 shipped','The quick brown fox jumps']
+      document.body.style.cssText='margin:0;background:#fff;color:#111;font:15px Segoe UI;overflow:hidden'
+      // Its own layer: colored edges on sharp text would look like a leak.
+      document.body.innerHTML='<main style="will-change:transform">'+Array.from({length:120},(_,i)=>'<div style="height:34px;padding-left:'+(20+i*37%200)+'px">'+plain[i%4]+(i%3?'':' <b style="font-weight:400;color:#e00000">'+secrets[i/3%5]+'</b>')+'</div>').join('')+'</main>'
+      const popup=document.createElement('div')
+      popup.style.cssText='will-change:transform;position:fixed;right:20px;top:300px;padding:12px;background:#eee;color:#e00000'
+      window.scroller=setInterval(()=>{
+        scrollBy(0,3)
+        if(scrollY%90===0){popup.textContent='code-'+scrollY+'@example.com';popup.isConnected?popup.remove():document.body.append(popup)}
+      },16)
+      return 0
+    })()`)
+    await js(`(()=>{
+      const input=document.querySelector('.hiding input[type=text]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Kowalski')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })()`)
+    await js('document.querySelector(".hiding form button").click()')
+    await pickTarget(false)
+    await until('document.body.innerText.includes("Private text found")')
+    await configure('original', 60, 'window')
+
+    /** Records and counts the red and the dark pixels of every frame. */
+    async function measure(duration) {
+      await record('record')
+      await wait(duration)
+      await click('record')
+      await until('document.body.innerText.includes("Recording saved")')
+      const run = (...args) =>
+        spawnSync(ffmpeg, args, { windowsHide: true, maxBuffer: 1 << 30 })
+      const [, width, height] = /Video:.* (\d+)x(\d+)/
+        .exec(run('-i', file).stderr.toString())
+        .map(Number)
+      const plane = (name) =>
+        run(
+          ...['-v', 'error', '-i', file, '-vf', `extractplanes=${name}`],
+          ...['-f', 'rawvideo', '-'],
+        ).stdout
+      const chroma = plane('v')
+      const luma = plane('y')
+      const size = (width / 2) * (height / 2)
+      const frames = []
+      for (let start = 0; start + size <= chroma.length; start += size) {
+        const frame = { red: 0, dark: 0 }
+        // Skip the title bar of the test window.
+        for (let i = 20 * width; i < size; i++)
+          frame.red += chroma[start + i] > 150
+        for (let i = 40 * width; i < 4 * size; i += 3)
+          frame.dark += luma[4 * start + i] > 30 && luma[4 * start + i] < 120
+        frames.push(frame)
+      }
+      if (process.env.VOPI_KEEP)
+        fs.copyFileSync(file, `${process.env.VOPI_KEEP}-${duration}.mp4`)
+      fs.unlinkSync(file)
+      return frames
+    }
+    const hidden = await measure(6000)
+    // The same page without hiding, or a blind test would pass too.
+    const switches =
+      'document.querySelectorAll(".hiding input[role=switch]").forEach(el=>el.click())'
+    await js(switches)
+    await js('document.querySelector(".words button").click()')
+    await wait(300)
+    const visible = await measure(1000)
+    await js(switches)
+    window.destroy()
+
+    const leaks = hidden.flatMap(({ red }, index) =>
+      red > 3 ? [`${index}:${red}`] : [],
+    )
+    const least = (list, key) => Math.min(...list.map((frame) => frame[key]))
+    console.log('Hiding', {
+      frames: hidden.length,
+      leaks: leaks.length,
+      text: least(hidden.slice(9), 'dark'),
+      control: least(visible.slice(9), 'red'),
+    })
+    if (leaks.length) console.log('Leaks', leaks.slice(0, 20).join(' '))
+    if (hidden.length < 120 || least(hidden.slice(9), 'dark') < 300)
+      throw Error('Ordinary text is missing')
+    if (least(visible.slice(9), 'red') < 300) throw Error('The test is blind')
+    if (leaks.length) throw Error('Private text was visible')
+  }
+
   /** Hides an area during a recording and checks every saved frame. */
   async function verifyLiveMasks() {
     const window = await createTarget(490, 310)
@@ -658,8 +752,22 @@ export default async function smoke({
       fs.writeFileSync(path.join(screenshots, name), picture.toPNG())
     }
     const window = await createTarget(900, 640)
-    await pickTarget()
-    await drawNative(0.4, 0.6, 1)
+    await window.webContents.executeJavaScript(`(()=>{
+      document.body.style.cssText='margin:0;padding:22px 34px;background:#fff;color:#1c2033;font:17px/2.3 Segoe UI'
+      document.body.innerHTML='<h2 style="margin:0">Customer notes</h2>'+[
+        'Maria called about her order. She will write again on Tuesday.',
+        'Contact: maria.lopez@example.com',
+        'Payment card: 4111 1111 1111 1111',
+        'Delivery to building 7, third floor, before 16:00.',
+        'Second contact: j.tamm@northwind.co.uk',
+        'Password: summer-2026-orders',
+        'Next step: send the updated offer and close the ticket.'
+      ].map(line=>'<div>'+line+'</div>').join('')
+      return 0
+    })()`)
+    await pickTarget(false)
+    await until('document.body.innerText.includes("Private text found")')
+    await wait(500)
     await shot('look-areas.png')
     await record('record')
     await click('tab-share')
@@ -683,6 +791,7 @@ export default async function smoke({
 
   const parts = {
     detail: verifyDetail,
+    hiding: verifyHiding,
     masks: verifyLiveMasks,
     live: verifyLiveOutput,
     sound: verifySound,

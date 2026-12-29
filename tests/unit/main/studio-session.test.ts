@@ -7,6 +7,8 @@ import {
 } from '../../../src/main/studio-session'
 import { DEFAULT_VIDEO_SETTINGS } from '../../../src/shared/schemas'
 
+type StartCapture = Parameters<StudioDependencies['startCapture']>
+
 type RecorderOptions = Parameters<StudioDependencies['startRecorder']>[0]
 
 /** Follows the native protocol, with an optional delay on the next reply. */
@@ -31,6 +33,7 @@ function setup() {
   const capture = {
     size: { width: 1344, height: 1440 },
     stop: vi.fn(),
+    hide: vi.fn(),
     revoke: vi.fn(),
     pausePreview: vi.fn(),
     update: vi.fn(() => true),
@@ -51,7 +54,7 @@ function setup() {
   let loseCapture = () => {}
   const deps = {
     guard: { request, status },
-    startCapture: vi.fn((_hwnd: number, _id: number, onLoss: () => void) => {
+    startCapture: vi.fn((...[, , , onLoss]: StartCapture) => {
       loseCapture = onLoss
       return capture
     }),

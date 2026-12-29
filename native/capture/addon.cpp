@@ -28,6 +28,8 @@ API(napi_add_env_cleanup_hook);
 
 struct State {
     std::unique_ptr<wgc::Capture> active;
+    // Set before the capture starts.
+    detect::Rules rules{false, false, false, {}};
     bool initialized{};
     ~State() {
         active.reset();
@@ -39,6 +41,30 @@ void cleanup(void *data) {
     delete static_cast<State *>(data);
 }
 
+// Reported instead of a count when Windows cannot read text here.
+constexpr uint32_t unavailable = 0xffffffff;
+
+// One flag byte (emails, cards, keys) and UTF-16 words, each ending in zero.
+detect::Rules decodeRules(const void *buffer, size_t length) {
+    if (length < 1 || (length - 1) % 2 != 0 || length > 1 + 2 * 64 * 65)
+        throw E_INVALIDARG;
+    const auto *bytes = static_cast<const uint8_t *>(buffer);
+    detect::Rules rules{(bytes[0] & 1) != 0, (bytes[0] & 2) != 0, (bytes[0] & 4) != 0, {}};
+    std::wstring word;
+    for (size_t i = 1; i < length; i += 2) {
+        const auto c = static_cast<wchar_t>(bytes[i] | bytes[i + 1] << 8);
+        if (c) {
+            word += c;
+        } else if (!word.empty()) {
+            rules.words.push_back(std::move(word));
+            word.clear();
+        }
+    }
+    if (!word.empty())
+        throw E_INVALIDARG;
+    return rules;
+}
+
 napi_value command(napi_env env, napi_callback_info info) {
     void *data{};
     napi_value args[2]{}, result{};
@@ -46,7 +72,7 @@ napi_value command(napi_env env, napi_callback_info info) {
     uint32_t op{}, value{};
     if (napi_get_cb_info(env, info, &count, args, nullptr, &data) != napi_ok || count != 2 ||
         napi_get_value_uint32(env, args[0], &op) != napi_ok ||
-        (op != 4 && napi_get_value_uint32(env, args[1], &value) != napi_ok)) {
+        (op != 4 && op != 7 && napi_get_value_uint32(env, args[1], &value) != napi_ok)) {
         napi_throw_error(env, nullptr, "Invalid capture request");
         return nullptr;
     }
@@ -56,6 +82,7 @@ napi_value command(napi_env env, napi_callback_info info) {
         uint32_t width, height, index, version;
         uint64_t handle;
         GUID name;
+        uint32_t hidden;
     } packet{};
     try {
         if (op == 0) {
@@ -65,8 +92,34 @@ napi_value command(napi_env env, napi_callback_info info) {
                 wgc::check(RoInitialize(RO_INIT_MULTITHREADED));
                 state.initialized = true;
             }
-            active = std::make_unique<wgc::Capture>();
-            active->start(reinterpret_cast<HWND>(static_cast<UINT_PTR>(value)));
+            const auto window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(value));
+            try {
+                active = std::make_unique<wgc::Capture>();
+                active->start(window, state.rules);
+            } catch (HRESULT error) {
+                if (error != detect::Detector::unavailable)
+                    throw;
+                // The dashboard warns, and areas drawn by hand still work.
+                active = std::make_unique<wgc::Capture>();
+                active->start(window, {false, false, false, {}});
+                packet.hidden = unavailable;
+            }
+        } else if (op == 7) {
+            void *buffer{};
+            size_t length{};
+            if (napi_get_buffer_info(env, args[1], &buffer, &length) != napi_ok)
+                throw E_INVALIDARG;
+            auto rules = decodeRules(buffer, length);
+            if (active) {
+                try {
+                    active->hide(std::move(rules));
+                } catch (HRESULT error) {
+                    if (error != detect::Detector::unavailable)
+                        throw;
+                    packet.hidden = unavailable;
+                }
+            } else
+                state.rules = std::move(rules);
         } else if (op == 6 && active) {
             active->output.resize(active->size, value >> 16, value & 0xffff);
         } else if ((op == 2 || op == 5) && active) {
@@ -76,6 +129,7 @@ napi_value command(napi_env env, napi_callback_info info) {
                 packet.height = op == 5 ? active->output.height : active->size.height;
                 packet.index = slot;
                 packet.version = active->version;
+                packet.hidden = active->hidden;
                 packet.name = active->slots[slot].name;
                 packet.handle = reinterpret_cast<UINT_PTR>(active->slots[slot].handle);
             }

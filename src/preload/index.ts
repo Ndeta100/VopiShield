@@ -134,6 +134,7 @@ const api: ShieldApi = {
       clearTimeout(timer)
     }
   },
+  setHiding: (rules) => invoke('hiding', rules),
   status: () => invoke('status'),
   cover: () => invoke('cover'),
   preview: (demo) => invoke('preview', demo),
@@ -156,6 +157,7 @@ const api: ShieldApi = {
     }
   },
   onEnded: (listener) => on('ended', listener),
+  onHidden: (listener) => on('hidden', listener),
   onCover: (listener) => on('cover', listener),
 }
 contextBridge.exposeInMainWorld('shield', api)
