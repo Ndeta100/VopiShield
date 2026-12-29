@@ -8,7 +8,7 @@ VopiRecorder.exe runs once per recording. It starts with an opaque dark frame an
 2. Main sends A with a new session after explicit approval and forwards H heartbeats from the interface. The recorder sends one REQUEST at a time with the session and sequence.
 3. Main checks the guard, source and mask revision. The capture worker polls Windows Graphics Capture independently of preview delivery and renders the masked 720p texture. Main sends V with the ticket and random texture identifier.
 4. The recorder opens the shared D3D11 texture for reading, validates its dimensions and format and copies it into a private GPU texture or a CPU staging texture depending on the selected encoder. RELEASE returns the slot to the producer. The selected path produces silent video.
-5. C revokes video. S ends recording and finalizes the file. The recorder can repeat the last approved image briefly while waiting. A missing heartbeat or overdue frame triggers a local cover at the 250 ms watchdog threshold. Late replies cannot resume video. A fresh approved session is required.
+5. C revokes video. S ends recording and finalizes the file. The recorder can repeat the last approved image briefly while waiting. A missing heartbeat or overdue frame triggers a local cover at the 250 ms watchdog threshold. Late replies cannot resume video. A fresh approved session is required. FAULT carries a reason, which main writes to the log.
 
 ## GPU direct on AMD
 

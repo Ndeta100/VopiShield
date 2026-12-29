@@ -3,6 +3,7 @@ import {
   APPROVAL_TIMEOUT_MS,
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
+  MAX_MASKS,
 } from '../../shared/limits'
 import {
   DEFAULT_VIDEO_SETTINGS,
@@ -32,7 +33,6 @@ export interface StudioState {
   sourceName: string
   native: boolean
   masks: readonly Mask[]
-  drawing: boolean
   /** Index of the mask being edited. */
   selected: number | null
   /** A GPU mask update is in flight. */
@@ -58,7 +58,6 @@ export const INITIAL_STATE: StudioState = {
   sourceName: '',
   native: false,
   masks: [],
-  drawing: false,
   selected: null,
   applying: false,
   online: false,
@@ -75,9 +74,15 @@ export const INITIAL_STATE: StudioState = {
 
 export const isSharing = ({ shares }: StudioState): boolean =>
   SHARE_TARGETS.some((target) => shares[target] !== 'off')
-/** The source, masks and settings are frozen while any output runs. */
+/** Settings are frozen while any output runs. */
 export const isBusy = (state: StudioState): boolean =>
   state.phase !== 'idle' || isSharing(state)
+
+/** A file and its sound belong to one window. Other outputs can switch. */
+export const isSourceLocked = ({ phase, shares }: StudioState): boolean =>
+  phase !== 'idle' ||
+  shares.sound !== 'off' ||
+  Object.values(shares).includes('starting')
 
 /** DOM access, injected so the approval logic can be tested without one. */
 export interface StudioEnvironment {
@@ -105,7 +110,12 @@ const SHARE_ENDED = {
   camera: 'Camera stopped.',
   sound: 'Shared sound stopped.',
 }
+const RECOVERY_DELAY_MS = 300
+const STALL_WINDOW_MS = 30_000
+const MAX_STALLS = 3
 const SAVED = 'Recording saved to your chosen file.'
+const WINDOW_LOST = 'The window was closed, minimized or resized.'
+const MASK_FAILED = 'An area could not be hidden.'
 const INTERRUPTED = 'Recording interrupted. The file may be incomplete.'
 
 type Timer = ReturnType<typeof setInterval>
@@ -150,6 +160,10 @@ export class StudioController {
   #demo: DemoRecorder | null = null
   /** Only one output may start at a time: starting can wait for a dialog. */
   #starting = false
+  /** When output stalled recently. */
+  #stalls: number[] = []
+  /** Why the current recording is ending early. */
+  #endedBy = ''
 
   #deadline: Timer | undefined
   #pulse: Timer | undefined
@@ -244,7 +258,7 @@ export class StudioController {
     this.#drag = null
     drawCover(context2d(this.#output))
     this.#coverPreview()
-    if (this.#source) this.#set({ mode: 'covered', drawing: false })
+    if (this.#source) this.#set({ mode: 'covered' })
     else this.#reset()
     this.notify(notice)
   }
@@ -276,18 +290,24 @@ export class StudioController {
     saveSettings(settings)
   }
 
-  toggleDrawing(): void {
-    this.#drag = null
-    this.#set({ drawing: !this.#state.drawing, selected: null })
+  /** Adds a mask in the middle, ready to be moved and resized. */
+  async addMask(): Promise<void> {
+    await this.#addMask({
+      x: CANVAS_WIDTH * 0.375,
+      y: CANVAS_HEIGHT * 0.4,
+      w: CANVAS_WIDTH * 0.25,
+      h: CANVAS_HEIGHT * 0.2,
+    })
   }
 
-  /** Returns true when the pointer should be captured. */
+  /**
+   * Starts moving the mask under the pointer, or drawing a new one. Returns
+   * true when the pointer should be captured.
+   */
   startMask(point: Point): boolean {
-    const { drawing, mode } = this.#state
-    if (mode !== 'preview' || isBusy(this.#state) || this.#edit) return false
-    const grip = drawing ? null : grab(this.#state.masks, point)
-    if (!drawing) this.#set({ selected: grip?.index ?? null })
-    if (!drawing && !grip) return false
+    if (!this.#canEditMasks) return false
+    const grip = grab(this.#state.masks, point)
+    this.#set({ selected: grip?.index ?? null })
     this.#drag = { start: point, end: point, grip }
     return true
   }
@@ -312,7 +332,7 @@ export class StudioController {
     }
     const mask = box(start, point)
     if (mask.w >= MIN_MASK_SIZE && mask.h >= MIN_MASK_SIZE)
-      await this.#applyMasks([...this.#state.masks, mask])
+      await this.#addMask(mask)
   }
 
   selectMask(index: number): void {
@@ -336,8 +356,8 @@ export class StudioController {
   }
 
   async startRecording(): Promise<void> {
-    const { mode, phase, drawing, native, settings } = this.#state
-    if (mode !== 'preview' || phase !== 'idle' || drawing) return
+    const { mode, phase, native, settings } = this.#state
+    if (mode !== 'preview' || phase !== 'idle') return
     if (this.#edit || this.#starting) return
     this.#starting = true
     this.#set({ notice: '', phase: 'starting', saved: false, selected: null })
@@ -369,9 +389,8 @@ export class StudioController {
 
   /** Starts an output for other apps, next to any that already run. */
   async startShare(target: ShareTarget): Promise<void> {
-    const { mode, drawing, native, settings, shares, speaker } = this.#state
-    if (mode !== 'preview' || !native || drawing || shares[target] !== 'off')
-      return
+    const { mode, native, settings, shares, speaker } = this.#state
+    if (mode !== 'preview' || !native || shares[target] !== 'off') return
     if (this.#edit || this.#starting) return
     if (target === 'sound' && speaker === null) return
     this.#starting = true
@@ -487,12 +506,16 @@ export class StudioController {
   }
 
   #finished(ok: boolean): void {
+    const saved = this.#endedBy
+      ? `${this.#endedBy} The recording stopped and was saved.`
+      : SAVED
+    this.#endedBy = ''
     this.#set({
       info: null,
       saved: true,
       phase: 'idle',
       seconds: 0,
-      notice: ok ? SAVED : INTERRUPTED,
+      notice: ok ? saved : INTERRUPTED,
     })
   }
 
@@ -519,18 +542,52 @@ export class StudioController {
       mode: 'idle',
       native: false,
       masks: [],
-      drawing: false,
       selected: null,
       applying: false,
       sourceName: '',
     })
   }
 
-  #lost(): void {
-    this.hide(
-      'Window changed or stopped. Select it again and check your masks.',
-    )
+  #lost(reason = WINDOW_LOST): void {
+    this.hide(`${reason} Choose the window again and check your hidden areas.`)
     this.#reset()
+    // Without a window there is only darkness left to record.
+    if (this.#state.info) {
+      this.#endedBy = reason
+      void this.stopRecording()
+    }
+    void this.stopShare('sound')
+  }
+
+  /**
+   * A stall changes neither the window nor the masks, so output may continue
+   * by itself. Anything the user or the guard does meanwhile starts a new
+   * epoch and wins. Repeated stalls wait for the user.
+   */
+  #stalled(): void {
+    const now = performance.now()
+    this.#stalls = this.#stalls.filter((at) => now - at < STALL_WINDOW_MS)
+    this.#stalls.push(now)
+    const recover =
+      this.#state.mode === 'preview' &&
+      this.#state.native &&
+      this.#stalls.length <= MAX_STALLS
+    this.hide(
+      recover
+        ? 'The computer paused for a moment. Resuming…'
+        : 'Output keeps stalling. Close other apps, then review the window.',
+    )
+    if (recover) void this.#recover(this.#epoch)
+  }
+
+  async #recover(epoch: number): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, RECOVERY_DELAY_MS))
+    if (epoch !== this.#epoch || this.#state.mode !== 'covered') return
+    if (!(await this.#prepare())) return
+    if (this.#active && !(await this.#arm())) return
+    if (epoch !== this.#epoch) return
+    this.#set({ notice: '', mode: 'preview' })
+    this.#render()
   }
 
   #onCover(reason: CoverReason, session: number): void {
@@ -541,8 +598,7 @@ export class StudioController {
         if (!stale) this.#lost()
         break
       case 'timeout':
-        if (!stale)
-          this.hide('Frame timeout. Review the window before resuming.')
+        if (!stale) this.#stalled()
         break
       case 'offline':
         this.#set({ online: false, shortcut: false })
@@ -561,6 +617,7 @@ export class StudioController {
     open: () => Promise<HTMLCanvasElement | null>,
     native = false,
   ): Promise<void> {
+    if (this.#starting || isSourceLocked(this.#state)) return
     this.#reset()
     this.#set({ notice: '', saved: false, mode: 'loading' })
     const epoch = this.#epoch
@@ -573,7 +630,8 @@ export class StudioController {
       this.#sourceHeight = source.height
       this.#set({ native })
       if (!(await this.#prepare())) return
-      this.#set({ sourceName, mode: 'preview' })
+      // Running outputs stay covered until the user approves the new window.
+      this.#set({ sourceName, mode: this.#active ? 'review' : 'preview' })
       this.#render()
       this.#renderTimer = setInterval(() => this.#render(), FRAME_INTERVAL_MS)
     } catch {
@@ -625,6 +683,19 @@ export class StudioController {
     return true
   }
 
+  /** Masks can change at any time, including while recording. */
+  get #canEditMasks(): boolean {
+    const { mode } = this.#state
+    return !this.#edit && (mode === 'preview' || mode === 'review')
+  }
+
+  async #addMask(mask: Mask): Promise<void> {
+    const count = this.#state.masks.length
+    if (count >= MAX_MASKS) return
+    await this.#applyMasks([...this.#state.masks, mask])
+    if (this.#state.masks.length > count) this.selectMask(count)
+  }
+
   #replaceMask(index: number, mask: Mask): Promise<void> {
     return this.#applyMasks(
       this.#state.masks.map((old, i) => (i === index ? mask : old)),
@@ -632,10 +703,8 @@ export class StudioController {
   }
 
   async #applyMasks(masks: readonly Mask[]): Promise<void> {
-    if (this.#edit || isBusy(this.#state)) return
-    if (this.#state.mode !== 'preview') return
+    if (!this.#canEditMasks) return
     this.#drag = null
-    this.#set({ drawing: false })
     if (this.#state.native) {
       const edit = {}
       this.#edit = edit
@@ -646,8 +715,7 @@ export class StudioController {
       this.#edit = null
       this.#set({ applying: false })
       if (!ok) {
-        this.#lost()
-        this.notify('GPU mask update failed. Select the window again.')
+        this.#lost(MASK_FAILED)
         return
       }
     }
@@ -720,9 +788,7 @@ export class StudioController {
       return grip ? adjust(grip, start, end) : box(start, end)
     }
     const { selected, masks } = this.#state
-    return selected !== null && !isBusy(this.#state)
-      ? (masks[selected] ?? null)
-      : null
+    return selected !== null ? (masks[selected] ?? null) : null
   }
 
   /** The practice slide is the only source recorded from a canvas. */

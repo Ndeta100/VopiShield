@@ -27,6 +27,6 @@ interface Texture {
 export type FromWorker =
   /** The driver answered a poll but the window has not changed. */
   | { type: 'healthy' }
-  | { type: 'denied'; ticket: Ticket }
+  | { type: 'denied'; ticket: Ticket; revision: number }
   | ({ type: 'preview'; handle: Uint8Array } & Texture)
   | ({ type: 'output'; ticket: Ticket; name: string } & Texture)

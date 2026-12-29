@@ -1,6 +1,6 @@
 import { ChevronRight, Monitor } from 'lucide-react'
 import {
-  isBusy,
+  isSourceLocked,
   type StudioController,
   type StudioState,
 } from './studio-controller'
@@ -13,7 +13,7 @@ interface Props {
 
 export function SourcePanel({ controller, state, onPick }: Props) {
   const { sourceName, mode } = state
-  const busy = isBusy(state)
+  const busy = isSourceLocked(state)
   return (
     <article>
       <div className="line">

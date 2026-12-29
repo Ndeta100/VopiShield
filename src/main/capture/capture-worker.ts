@@ -82,7 +82,8 @@ port.on('message', (message: ToWorker) => {
         outputHeight = message.height
       }
       const texture = decode(capture(Command.output, message.revision))
-      if (!texture) return post({ type: 'denied', ticket })
+      if (!texture)
+        return post({ type: 'denied', ticket, revision: message.revision })
       const { width, height, slot, revision, name } = texture
       post({ type: 'output', ticket, width, height, slot, revision, name })
       break

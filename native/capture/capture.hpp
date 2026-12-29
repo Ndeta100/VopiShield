@@ -186,7 +186,8 @@ struct Capture {
         return i;
     }
     int protectedFrame(uint32_t revision) {
-        if (revision != version || !latest || dirty)
+        // acquire() applies a pending mask change before anything is drawn.
+        if (revision != version || !latest)
             return -1;
         for (int i = poolSize; i < 2 * poolSize; ++i) {
             auto &slot = slots[i];

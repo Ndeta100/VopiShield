@@ -96,7 +96,15 @@ export class StudioSession {
   }
 
   select(hwnd: number, id: number): boolean {
-    if (this.recording || !this.#deps.guard.status.online) return false
+    // The live window and camera stay covered until the new source is approved.
+    // Files and sound belong to one window.
+    if (
+      this.#demoFile ||
+      this.#recorders.has('file') ||
+      this.#recorders.has('sound') ||
+      !this.#deps.guard.status.online
+    )
+      return false
     this.disconnect()
     this.#windowId = hwnd
     this.#capture = this.#deps.startCapture(hwnd, id, () => {
@@ -108,8 +116,7 @@ export class StudioSession {
   }
 
   updateMasks(id: number, revision: number, masks: Mask[]): boolean {
-    if (this.recording || !this.#capture || !this.#deps.guard.status.online)
-      return false
+    if (!this.#capture || !this.#deps.guard.status.online) return false
     return this.#capture.update(id, revision, masks)
   }
 

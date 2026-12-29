@@ -7,6 +7,9 @@ The standalone alpha uses the [native admission guard](../native/guard/README.md
 Each output (file, live window, camera, sound) is its own recorder process with its own clock, 250 ms watchdog and cover. [StudioSession](../src/main/studio-session.ts) holds the single approval they share. The [frame broker](../src/main/recording/frame-broker.ts) gives requests that arrive together the same texture, so more outputs do not mean more rendering.
 
 - A cover, a timeout in any output or a lost source covers all of them.
+- After a timeout alone, output continues by itself: the window and masks are the ones already approved. The shield, a lost window and repeated stalls always wait for the user.
+- A mask edit does not withdraw the approval. Every rendered frame carries the mask revision, and frames with older masks are dropped.
+- A lost window ends a file recording. The live window and camera stay covered until another window is approved.
 - An output that starts next to an approved one joins it. One that starts during a cover stays covered.
 - Stopping or losing one output leaves the others running.
 
@@ -26,7 +29,7 @@ The React dashboard runs inside an isolated Electron renderer with a strict cont
 
 ## Output rules
 
-Start covered. Bind preview confirmation to a new session whenever the source, masks, geometry or connection changes. Cover immediately on a shield command or known invalidation. Invalidate the current session, clear queued frames and require preview again. A missing frame deadline also latches the cover. Reconnection alone cannot resume output.
+Start covered. Bind preview confirmation to a new session whenever the source, masks, geometry or connection changes. Cover immediately on a shield command or known invalidation. Invalidate the current session, clear queued frames and require preview again. A missing frame deadline also covers. Reconnection alone cannot resume output.
 
 A receiver must enforce these rules even if the engine vanishes. An engine cannot retract frames already sent to a studio. Measure downstream buffering and document residual exposure. A frozen host may be unable to draw a cover at all.
 

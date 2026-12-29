@@ -82,7 +82,6 @@ afterEach(() => {
 })
 
 const mask = async () => {
-  t.controller.toggleDrawing()
   t.controller.startMask({ x: 10, y: 10 })
   await t.controller.finishMask({ x: 50, y: 50 })
 }
@@ -167,12 +166,77 @@ describe('interruptions', () => {
     expect(t.state().mode).toBe('covered')
   })
 
+  test('output continues by itself after a short stall', async () => {
+    await t.record()
+    t.cover('timeout')
+    expect(t.state().mode).toBe('covered')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(t.state()).toMatchObject({ mode: 'preview', phase: 'recording' })
+    expect(t.api.arm).toHaveBeenCalledTimes(2)
+  })
+
+  test.each([
+    ['button', () => t.controller.hide()],
+    ['shortcut', () => t.cover('shortcut')],
+  ])('the shield %s wins over that', async (_name, press) => {
+    await t.record()
+    t.cover('timeout')
+    press()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.state().mode).toBe('covered')
+    expect(t.api.arm).toHaveBeenCalledOnce()
+  })
+
+  test('a stall during the shield or a review changes nothing', async () => {
+    await t.record()
+    t.controller.hide()
+    await t.controller.review()
+    t.cover('timeout')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.state().mode).toBe('covered')
+  })
+
+  test('repeated stalls wait for the user', async () => {
+    await t.record()
+    for (let i = 0; i < 4; i++) {
+      t.cover('timeout')
+      await vi.advanceTimersByTimeAsync(400)
+    }
+    expect(t.state().mode).toBe('covered')
+    expect(t.state().notice).toContain('keeps stalling')
+  })
+
   test('losing the window drops the source and its masks', async () => {
     await t.controller.loadWindow(0, 'Notes')
     await mask()
     expect(t.state().masks).toHaveLength(1)
     t.lose()
     expect(t.state()).toMatchObject({ mode: 'idle', masks: [], sourceName: '' })
+  })
+
+  test('losing the window saves the recording', async () => {
+    await t.record()
+    t.lose()
+    await vi.waitFor(() => expect(t.state().phase).toBe('idle'))
+    expect(t.api.finish).toHaveBeenCalledWith('file')
+    expect(t.state().saved).toBe(true)
+    expect(t.state().notice).toContain('minimized')
+  })
+
+  test('a failed mask edit stops the recording and says why', async () => {
+    await t.record()
+    t.api.setMasks.mockResolvedValueOnce(false)
+    await mask()
+    await vi.waitFor(() => expect(t.state().phase).toBe('idle'))
+    expect(t.state()).toMatchObject({ mode: 'idle', masks: [] })
+    expect(t.state().notice).toContain('could not be hidden')
+  })
+
+  test('the window cannot be swapped while recording', async () => {
+    await t.record()
+    t.api.select.mockClear()
+    await t.controller.loadWindow(0, 'Other')
+    expect(t.api.select).not.toHaveBeenCalled()
   })
 
   test('a resized source is treated as lost', async () => {
@@ -214,14 +278,36 @@ describe('masks', () => {
     t.api.setMasks.mockResolvedValueOnce(false)
     await mask()
     expect(t.state().mode).toBe('idle')
-    expect(t.state().notice).toContain('GPU mask update failed')
+    expect(t.state().notice).toContain('could not be hidden')
   })
 
-  test('masks cannot change while recording', async () => {
+  test('masks can change while recording, without an interruption', async () => {
     await t.record()
+    t.api.cover.mockClear()
     await mask()
+    expect(t.state().masks).toHaveLength(1)
     await t.controller.removeMask(0)
-    expect(t.api.setMasks).not.toHaveBeenCalled()
+    expect(t.state()).toMatchObject({ masks: [], phase: 'recording' })
+    expect(t.api.cover).not.toHaveBeenCalled()
+  })
+
+  test('masks can be added during a private review', async () => {
+    await t.record()
+    t.controller.hide()
+    await mask()
+    expect(t.state().masks).toHaveLength(0)
+    await t.controller.review()
+    t.api.arm.mockClear()
+    await mask()
+    expect(t.state()).toMatchObject({ mode: 'review', selected: 0 })
+    expect(t.api.arm).not.toHaveBeenCalled()
+  })
+
+  test('the button adds an area that is ready to move', async () => {
+    await t.controller.loadWindow(0, 'Notes')
+    await t.controller.addMask()
+    expect(t.state()).toMatchObject({ selected: 0 })
+    expect(t.state().masks).toHaveLength(1)
   })
 })
 
@@ -304,12 +390,22 @@ describe('sharing', () => {
     })
   })
 
-  test('masks and settings are locked', async () => {
+  test('settings are locked', async () => {
     await t.controller.startShare('camera')
-    await mask()
     t.controller.updateSettings({ height: 1080 })
-    expect(t.api.setMasks).not.toHaveBeenCalled()
     expect(t.state().settings.height).toBe(720)
+  })
+
+  test('a new window stays covered until it is approved', async () => {
+    await t.controller.startShare('camera')
+    t.lose()
+    expect(t.state()).toMatchObject({ mode: 'idle', shares: { camera: 'on' } })
+    t.api.arm.mockClear()
+    await t.controller.loadWindow(0, 'Other')
+    expect(t.state().mode).toBe('review')
+    expect(t.api.arm).not.toHaveBeenCalled()
+    await t.controller.resume()
+    expect(t.api.arm).toHaveBeenCalledOnce()
   })
 
   test('sound waits for a device and keeps it by name', async () => {
@@ -350,14 +446,6 @@ describe('editing a mask', () => {
     t.controller.startMask({ x: 30, y: 30 })
     await t.controller.finishMask({ x: 30, y: 30 })
     expect(t.state().selected).toBe(0)
-    expect(t.api.setMasks).not.toHaveBeenCalled()
-  })
-
-  test('masks are locked while recording', async () => {
-    await t.controller.startRecording()
-    t.api.setMasks.mockClear()
-    expect(t.controller.startMask({ x: 30, y: 30 })).toBe(false)
-    await t.controller.nudgeMask(0, 8, 0, false)
     expect(t.api.setMasks).not.toHaveBeenCalled()
   })
 })

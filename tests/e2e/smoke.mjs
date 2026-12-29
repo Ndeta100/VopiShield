@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, desktopCapturer } from 'electron'
+import { soak } from './soak.mjs'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -57,8 +58,6 @@ export default async function smoke({
   if (inlineScriptRan) throw Error('Content security policy is not enforced')
   await click('demo')
   await until('!document.querySelector("#mask").disabled')
-  await click('mask')
-  await wait(150)
   const pos = await js(
     'document.querySelector("canvas").getBoundingClientRect().toJSON()',
   )
@@ -160,8 +159,71 @@ export default async function smoke({
     await until('!document.querySelector(".review")')
   }
 
+  /** Names only: thumbnails of every open window can block for seconds. */
+  async function listLive() {
+    const sources = await desktopCapturer.getSources({
+      types: ['window'],
+      thumbnailSize: { width: 0, height: 0 },
+    })
+    return sources.filter(({ name }) => name === 'VopiShield Live Output')
+  }
+
+  /** Hides an area during a recording and checks every saved frame. */
+  async function verifyLiveMasks() {
+    const window = await createTarget(490, 310)
+    await pickTarget()
+    await record('record')
+    await wait(1000)
+    await drawNative(0.4, 0.65, 1)
+    await wait(1000)
+    fs.writeFileSync(
+      path.join(screenshots, 'masking.png'),
+      (await wc.capturePage()).toPNG(),
+    )
+    await removeNative(0, 0)
+    await wait(700)
+    await click('record')
+    await until('document.body.innerText.includes("Recording saved")')
+    window.destroy()
+    const colors = (x, y) => {
+      const { stdout } = spawnSync(
+        ffmpeg,
+        [
+          '-v',
+          'error',
+          '-i',
+          file,
+          '-vf',
+          `scale=1280:720,crop=2:2:${x}:${y},scale=1:1`,
+          '-f',
+          'rawvideo',
+          '-pix_fmt',
+          'rgb24',
+          '-',
+        ],
+        { windowsHide: true },
+      )
+      const seen = []
+      for (let i = 0; i < stdout.length; i += 3) {
+        const [red, , blue] = stdout.subarray(i, i + 3)
+        const now = red > 150 ? 'pink' : blue > 24 ? 'cover' : 'black'
+        if (seen.at(-1) !== now) seen.push(now)
+      }
+      return seen.join()
+    }
+    const inside = colors(640, 400)
+    const outside = colors(400, 600)
+    fs.unlinkSync(file)
+    console.log('Masks while recording', { inside, outside })
+    // The recording starts covered. After that nothing may interrupt it.
+    if (inside !== 'cover,pink,black,pink' || outside !== 'cover,pink')
+      throw Error('Editing masks disturbed the recording')
+  }
+
   /** Watches the shared window the way OBS or Zoom would: by capturing it. */
   async function verifyLiveOutput() {
+    // Another copy of the app may have its own live window open.
+    const existing = new Set((await listLive()).map(({ id }) => id))
     const window = await createTarget(490, 310)
     await pickTarget()
     await share('live', true)
@@ -172,20 +234,31 @@ export default async function smoke({
       path.join(screenshots, 'sharing.png'),
       (await wc.capturePage()).toPNG(),
     )
+    const viewer = new BrowserWindow({
+      show: false,
+      webPreferences: { partition: 'live-viewer', backgroundThrottling: false },
+    })
+    viewer.webContents.session.setPermissionRequestHandler(
+      (_wc, _type, reply) => reply(true),
+    )
+    viewer.webContents.session.setPermissionCheckHandler(() => true)
+    await viewer.loadFile(path.join(app.getAppPath(), 'tests/e2e/blank.html'))
+    const findOutput = async () =>
+      (await listLive()).find(({ id }) => !existing.has(id))
+    const { id: outputId } = await findOutput()
+    await viewer.webContents.executeJavaScript(
+      `(async()=>{
+        const stream=await navigator.mediaDevices.getUserMedia({video:{mandatory:{chromeMediaSource:'desktop',chromeMediaSourceId:${JSON.stringify(outputId)}}}})
+        window.video=document.createElement('video');video.muted=true;video.srcObject=stream;await video.play()
+        window.canvas=new OffscreenCanvas(64,40)
+        window.pixel=()=>{const c=canvas.getContext('2d',{willReadFrequently:true});c.drawImage(video,0,0,64,40);return [...c.getImageData(32,28,1,1).data]}
+      })()`,
+      true,
+    )
     const center = async () => {
-      const sources = await desktopCapturer.getSources({
-        types: ['window'],
-        thumbnailSize: { width: 320, height: 200 },
-      })
-      const output = sources.find(
-        ({ name }) => name === 'VopiShield Live Output',
-      )
-      if (!output) return 'missing'
-      const { width, height } = output.thumbnail.getSize()
-      const at = 4 * (Math.floor(height * 0.7) * width + Math.floor(width / 2))
-      const [blue, green, red] = output.thumbnail
-        .toBitmap()
-        .subarray(at, at + 3)
+      if (!(await findOutput())) return 'missing'
+      const [red, green, blue] =
+        await viewer.webContents.executeJavaScript('pixel()')
       return red > 160 && green < 90
         ? 'video'
         : red < 55 && blue < 75
@@ -225,6 +298,7 @@ export default async function smoke({
     await expectOutput('cover')
     await share('live', false)
     await expectOutput('missing')
+    viewer.destroy()
     console.log(
       'Live output passed: video, cover, private review, resume, source loss',
     )
@@ -272,6 +346,8 @@ export default async function smoke({
     const setup = path.join(app.getAppPath(), 'build/VopiCameraSetup.exe')
     if (spawnSync(setup, ['status'], { windowsHide: true }).status !== 0)
       return console.log('Camera skipped: VopiShield Camera is not installed')
+    if (fs.readdirSync('\\\\.\\pipe\\').includes('VopiShieldCamera-v1'))
+      return console.log('Camera skipped: another copy of the app is using it')
     const window = await createTarget(490, 310)
     await pickTarget()
     await share('camera', true)
@@ -419,7 +495,7 @@ export default async function smoke({
       'document.querySelector("canvas").getContext("2d").getImageData(640,360,1,1).data[0]>170',
     )
 
-    await until('document.body.innerText.includes("Windows Graphics Capture")')
+    await until('document.querySelector("#mask")?.disabled===false')
   }
   await pickTarget()
   if (
@@ -436,15 +512,14 @@ export default async function smoke({
   })()`
   const black = (x, y) => nativePixel(x, y) + '.join(",")==="0,0,0,255"'
   async function drawNative(low, high, count) {
-    await click('mask')
-    await wait(100)
     const bounds = await js(
       'document.querySelector("canvas").getBoundingClientRect().toJSON()',
     )
     for (const [type, x, y] of [
-      ['mouseDown', low, low],
-      ['mouseMove', high, high],
-      ['mouseUp', high, high],
+      // Starting inside an existing area would move it instead.
+      ['mouseDown', high, high],
+      ['mouseMove', low, low],
+      ['mouseUp', low, low],
     ]) {
       wc.sendInputEvent({
         type,
@@ -575,9 +650,10 @@ export default async function smoke({
   await until(
     'document.querySelector(".source").innerText.includes("Select a window")',
   )
-  await wait(1100)
-  await click('record')
-  await until('document.body.innerText.includes("Recording saved")')
+  // A lost window ends the recording. It must not go on in the dark.
+  await until(
+    'document.body.innerText.includes("The recording stopped and was saved")',
+  )
   const metadata = spawnSync(ffmpeg, ['-hide_banner', '-i', file], {
     encoding: 'utf8',
     windowsHide: true,
@@ -612,7 +688,8 @@ export default async function smoke({
     stages,
   )
   if (stages[0] === 'cover') stages.shift()
-  if (stages.join(',') !== 'pink,yellow,cover,green,cover')
+  if (stages.at(-1) === 'cover') stages.pop()
+  if (stages.join(',') !== 'pink,yellow,cover,green')
     throw Error('Unexpected capture sequence')
   fs.unlinkSync(file)
   await target.webContents.executeJavaScript(
@@ -649,6 +726,42 @@ export default async function smoke({
     'document.querySelector(".source").innerText.includes("Select a window")',
   )
   console.log('Synthetic window capture and loss passed')
+  if (process.env.VOPI_SOAK) {
+    const window = await createTarget(1200, 800)
+    await window.webContents.executeJavaScript(
+      'setInterval(()=>{document.title=document.title;document.body.style.borderTop=(Date.now()%9)+"px solid #000"},40);0',
+    )
+    await soak(Number(process.env.VOPI_SOAK), {
+      js,
+      wait,
+      async start() {
+        await pickTarget()
+        await configure(720, 30, 4)
+        await record('record')
+        await share('live', true)
+        // Another copy of the app may already run the camera.
+        const camera = await share('camera', true).then(
+          () => true,
+          () => false,
+        )
+        const second = await js(`(()=>{
+          const s=document.querySelector("#sound").closest(".share").querySelector("select")
+          if(s.options.length<2)return false
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,"0")
+          s.dispatchEvent(new Event("change",{bubbles:true}));return true
+        })()`)
+        if (second) await share('sound', true)
+        return [
+          'file',
+          'live',
+          ...(camera ? ['camera'] : []),
+          ...(second ? ['sound'] : []),
+        ]
+      },
+    })
+    return app.exit(0)
+  }
+  await verifyLiveMasks()
   await verifyLiveOutput()
   await verifySound()
   await verifySharedSound()
@@ -665,13 +778,10 @@ export default async function smoke({
   await js(
     '(()=>{const end=performance.now()+850;while(performance.now()<end){} })()',
   )
-  await until('document.body.innerText.includes("Review window")')
-  await wait(950)
-  await js('document.querySelector(".empty button").click()')
-  await until('document.body.innerText.includes("Resume output")')
-  await js('document.querySelector(".review button").click()')
+  // The output covers itself, then continues without help.
+  await until('document.body.innerText.includes("Resuming")')
   await until(
-    '!document.querySelector(".review")&&!document.querySelector(".empty")',
+    '!document.querySelector(".empty")&&!document.body.innerText.includes("Resuming")',
   )
   await wait(1000)
   process.kill(guard.pid)
@@ -700,11 +810,12 @@ export default async function smoke({
       }
       await new Promise(resolve=>setTimeout(resolve,35))
     }
-    if(resumed-firstCover<1.25)throw Error('Cover did not continue during renderer freeze: '+(resumed-firstCover))
+    // An 850 ms freeze minus the 250 ms deadline must stay dark.
+    if(resumed-firstCover<0.6)throw Error('Cover did not continue during renderer freeze: '+(resumed-firstCover))
     return {states,coveredSeconds:resumed-firstCover}
   })()`)
   console.log(
-    'Portrait GPU output / guard stall / manual resume / process loss',
+    'Portrait GPU output / interface stall / unassisted resume / process loss',
     states,
     coveredSeconds,
   )

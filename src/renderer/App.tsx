@@ -11,6 +11,7 @@ import {
   isSharing,
   type StudioController,
 } from './studio/studio-controller'
+import { Steps } from './studio/Steps'
 import { WindowPicker } from './studio/WindowPicker'
 
 export function App({ controller }: { controller: StudioController }) {
@@ -61,8 +62,8 @@ export function App({ controller }: { controller: StudioController }) {
       </header>
       <section className="title">
         <div>
-          <h1>Privacy studio</h1>
-          <p>Choose a window, hide sensitive details, then record or share.</p>
+          <h1>Record a window</h1>
+          <Steps state={state} />
         </div>
         <button
           id="shield"
@@ -88,10 +89,10 @@ export function App({ controller }: { controller: StudioController }) {
             state={state}
             onPick={() => void pick()}
           />
+          <MaskPanel controller={controller} state={state} />
           {(state.native || isSharing(state)) && (
             <SharePanel controller={controller} state={state} />
           )}
-          <MaskPanel controller={controller} state={state} />
           <ShortcutHint available={state.shortcut} />
         </aside>
       </div>

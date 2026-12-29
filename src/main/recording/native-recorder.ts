@@ -33,6 +33,15 @@ export interface RecorderOptions {
   onEnded: () => void
 }
 
+/** Keep in step with Recorder::Reason in native/recorder/main.cpp. */
+const FAULTS = [
+  'unknown',
+  'no heartbeat',
+  'no recent frame',
+  'request unanswered',
+  'texture unreadable',
+  'protocol',
+]
 const STARTUP_TIMEOUT_MS = 10_000
 const FINISH_TIMEOUT_MS = 12_500
 
@@ -72,15 +81,16 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
     session = 0
     send('C')
   }
-  function fault(id: number) {
+  function fault(id: number, why: string) {
     if (session !== id || stopping) return
+    logger.warn(`Output ${options.codec} covered itself:`, why)
     cover()
     onFault('timeout', id)
   }
   async function frame(id: number, sequence: number) {
     if (!session || session !== id || stopping) return
     const slot = await requestFrame(id, sequence)
-    if (!slot) return fault(id)
+    if (!slot) return fault(id, 'frame denied')
     // The session can change while the capture worker renders the frame.
     if (session !== id || stopping) return slot.release()
     leases.set(`${id}/${sequence}`, slot)
@@ -109,7 +119,7 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
         ready.resolve(true)
         break
       case 'REQUEST':
-        frame(id, sequence).catch(() => fault(id))
+        frame(id, sequence).catch(() => fault(id, 'frame failed'))
         break
       case 'RELEASE': {
         const key = `${id}/${sequence}`
@@ -118,7 +128,7 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
         break
       }
       case 'FAULT':
-        fault(id)
+        fault(id, FAULTS[sequence] ?? 'unknown')
         break
       case 'DONE':
         done = true

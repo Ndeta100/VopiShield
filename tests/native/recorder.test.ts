@@ -46,7 +46,8 @@ test.runIf(windows).each(formats)(
       })
     })
     expect((await finished)[0], lines.join()).toBe(0)
-    expect(lines).toContain('FAULT 1 0')
+    // Reason 1: the heartbeat stopped.
+    expect(lines).toContain('FAULT 1 1')
     const [, frames, covers] = lines.at(-1)!.split(' ')
     expect(Number(frames)).toBeGreaterThanOrEqual(28)
     expect(frames).toBe(covers)

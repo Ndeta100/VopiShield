@@ -212,10 +212,24 @@ describe('faults', () => {
 })
 
 describe('recording lifecycle', () => {
-  test('the source and masks are frozen while recording', async () => {
-    await t.record()
+  test('masks can change while recording, but not the window', async () => {
+    const id = await t.record()
     expect(t.studio.select(200, 2)).toBe(false)
-    expect(t.studio.updateMasks(1, 1, [])).toBe(false)
+    expect(t.studio.updateMasks(1, 1, [])).toBe(true)
+    await expect(t.requestFrame(id, 1)).resolves.not.toBeNull()
+  })
+
+  test('the camera can change windows, and starts covered', async () => {
+    t.studio.select(100, 1)
+    await t.studio.begin(true, DEFAULT_VIDEO_SETTINGS, 'camera')
+    const old = (await t.studio.preview(false))!
+    await t.studio.arm(old)
+    expect(t.studio.select(200, 2)).toBe(true)
+    expect(t.others[0]!.cover).toHaveBeenCalled()
+    const next = (await t.studio.preview(false))!
+    await expect(t.requestFrame(next, 1)).resolves.toBeNull()
+    await t.studio.arm(next)
+    await expect(t.requestFrame(next, 2)).resolves.not.toBeNull()
   })
 
   test('nothing can be selected without the guard', () => {

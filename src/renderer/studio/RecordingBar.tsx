@@ -1,5 +1,7 @@
-import { Square, Video } from 'lucide-react'
+import { Square, SquareDashed, Video } from 'lucide-react'
 import { VIDEO_OPTIONS } from '../../shared/schemas'
+import { MAX_MASKS } from '../../shared/limits'
+import { canEditMasks } from './MaskPanel'
 import {
   isBusy,
   isSharing,
@@ -19,10 +21,10 @@ const FIELDS = [
 ] as const
 
 export function RecordingBar({ controller, state }: Props) {
-  const { mode, phase, native, online, drawing, applying } = state
+  const { mode, phase, native, online, applying, masks } = state
   const busy = phase !== 'idle'
   const recording = phase === 'warming' || phase === 'recording'
-  const canStart = online && mode === 'preview' && !drawing && !applying
+  const canStart = online && mode === 'preview' && !applying
 
   return (
     <div className="line bottom">
@@ -32,6 +34,14 @@ export function RecordingBar({ controller, state }: Props) {
         <RecordingSummary state={state} />
       )}
       <span className="spacer" />
+      <button
+        id="mask"
+        disabled={!canEditMasks(state) || masks.length >= MAX_MASKS}
+        onClick={() => void controller.addMask()}
+      >
+        <SquareDashed aria-hidden />
+        Hide an area
+      </button>
       <button
         id="record"
         className={recording ? 'danger' : 'primary'}
@@ -57,44 +67,47 @@ export function RecordingBar({ controller, state }: Props) {
 
 function SettingsForm({ controller, state }: Props) {
   return (
-    <div
-      className="video-options"
-      role="group"
-      aria-label="Window recording settings"
-    >
-      {FIELDS.map(({ key, label, unit }) => (
-        <label key={key}>
-          {label}
-          <select
-            id={'video-' + key}
-            value={state.settings[key]}
+    <details>
+      <summary>Video settings</summary>
+      <div
+        className="video-options"
+        role="group"
+        aria-label="Window recording settings"
+      >
+        {FIELDS.map(({ key, label, unit }) => (
+          <label key={key}>
+            {label}
+            <select
+              id={'video-' + key}
+              value={state.settings[key]}
+              onChange={(event) =>
+                controller.updateSettings({
+                  [key]: Number(event.target.value),
+                })
+              }
+            >
+              {VIDEO_OPTIONS[key].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                  {unit}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        <label>
+          App sound
+          <input
+            id="video-audio"
+            type="checkbox"
+            checked={state.settings.audio}
             onChange={(event) =>
-              controller.updateSettings({
-                [key]: Number(event.target.value),
-              })
+              controller.updateSettings({ audio: event.target.checked })
             }
-          >
-            {VIDEO_OPTIONS[key].map((value) => (
-              <option key={value} value={value}>
-                {value}
-                {unit}
-              </option>
-            ))}
-          </select>
+          />
         </label>
-      ))}
-      <label>
-        App sound
-        <input
-          id="video-audio"
-          type="checkbox"
-          checked={state.settings.audio}
-          onChange={(event) =>
-            controller.updateSettings({ audio: event.target.checked })
-          }
-        />
-      </label>
-    </div>
+      </div>
+    </details>
   )
 }
 

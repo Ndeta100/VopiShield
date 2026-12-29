@@ -87,7 +87,9 @@ export function startWindowCapture(
 
   function receiveOutput(message: Extract<FromWorker, { type: 'output' }>) {
     const { ticket, width, height, slot, revision, name } = message
-    if (!pending || !matches(ticket)) return release(slot)
+    // Frames with older masks are dropped: update() already asked again.
+    if (!pending || !matches(ticket) || revision < expected)
+      return release(slot)
     if (
       revision !== expected ||
       height !== pending.height ||
@@ -145,7 +147,7 @@ export function startWindowCapture(
       case 'healthy':
         break
       case 'denied':
-        if (matches(message.ticket)) revoke()
+        if (matches(message.ticket) && message.revision === expected) revoke()
         break
       case 'output':
         receiveOutput(message)
@@ -172,9 +174,13 @@ export function startWindowCapture(
     update(source, revision, masks) {
       if (stopped || source !== id || revision !== expected + 1) return false
       const data = encodeMasks(revision, masks)
-      revoke()
       expected = revision
       post({ type: 'masks', data })
+      // Ask again with the new masks, so an edit does not interrupt output.
+      if (pending) {
+        const { ticket, height } = pending
+        post({ type: 'output', ticket, height, revision })
+      }
       return true
     },
   }

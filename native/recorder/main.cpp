@@ -102,15 +102,22 @@ struct Recorder {
     std::string partial;
 
     void cover() { armed = valid = waiting = false; }
-    void fault() {
+    // The number says why, for the log.
+    enum Reason { heartbeat = 1, stale, unanswered, unreadable, protocol };
+    void fault(Reason reason) {
         cover();
-        send("FAULT", session);
+        send("FAULT", session, reason);
     }
     void expire() {
         const auto now = GetTickCount64();
-        if (armed &&
-            (now - pulse >= 250 || now - fresh >= 250 || (waiting && now - requested >= 250)))
-            fault();
+        if (!armed)
+            return;
+        if (now - pulse >= 250)
+            fault(heartbeat);
+        else if (now - fresh >= 250)
+            fault(stale);
+        else if (waiting && now - requested >= 250)
+            fault(unanswered);
     }
     void command(const std::string &line) {
         expire();
@@ -127,7 +134,7 @@ struct Recorder {
         char op{};
         Id id{}, number{};
         if (!(parser >> op >> id)) {
-            fault();
+            fault(protocol);
             return;
         }
         if (op == 'A' && id > session) {
@@ -152,13 +159,13 @@ struct Recorder {
                         waiting = false;
                     }
                 } catch (...) {
-                    fault();
+                    fault(unreadable);
                 }
             }
             // Only release the producer slot after the private copy (or rejection).
             send("RELEASE", id, number);
         } else
-            fault();
+            fault(protocol);
     }
     void drain() {
         DWORD available{};

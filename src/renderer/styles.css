@@ -420,3 +420,75 @@ header [role='status'] {
   color: #ffd79a;
   margin-top: 8px;
 }
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 8px 0 0;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+  color: var(--muted);
+  font-size: 14px;
+}
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  counter-increment: step;
+}
+.steps li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid #394150;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+}
+.steps [aria-current] {
+  color: #f5f7fb;
+  font-weight: 600;
+}
+.steps [aria-current]::before {
+  color: #08261f;
+  background: var(--mint);
+  border-color: transparent;
+}
+.tip {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 99px;
+  color: #08261f;
+  background: var(--mint);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+summary {
+  cursor: pointer;
+}
+summary.line::after {
+  content: '›';
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 20px;
+}
+details[open] > summary.line::after {
+  transform: rotate(90deg);
+}
+.bottom summary {
+  color: var(--muted);
+}
+.bottom details[open] summary {
+  margin-bottom: 12px;
+}
+.sharing:not([open]) {
+  margin-bottom: -20px;
+}

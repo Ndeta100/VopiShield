@@ -9,7 +9,10 @@ Use synthetic windows with moving frame IDs and a unique fake secret on a second
 | Close game and reopen another window with the same title | Cover remains until new approval                       |
 | Trigger shortcut with dashboard minimized                | Cover appears and pending frames are discarded         |
 | Resize a masked window or change display scaling         | Cover until mask placement is reviewed                 |
-| Kill engine, stall frames or reset GPU                   | Receiver covers on fault or deadline and stays covered |
+| Stall the interface or frames briefly                    | Covers at the deadline, then continues unassisted      |
+| Press the shield during a stall                          | Stays covered until the user resumes                   |
+| Kill engine or reset GPU                                 | Receiver covers on fault or deadline and stays covered |
+| Add, move or remove a mask while recording               | No interruption, and no frame with an older mask after |
 | Deliver a delayed approval or stale frame                | No old video reappears                                 |
 | Change scene, save replay or record vertical output      | Protected regions remain hidden in every new frame     |
 | Stop or crash one of several outputs                     | The others continue, and a cover still reaches them    |

@@ -2,9 +2,11 @@ import { Eye, Monitor, Play, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent } from 'react'
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from '../../shared/limits'
 import { toCanvas } from '../lib/frames'
+import { canEditMasks } from './MaskPanel'
 import {
   isBusy,
   isSharing,
+  isSourceLocked,
   type StudioController,
   type StudioState,
 } from './studio-controller'
@@ -35,7 +37,8 @@ interface Props {
 export function PreviewStage({ controller, state, onPick }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => controller.mount(canvas.current!), [controller])
-  const { mode, phase, drawing, native, sourceName } = state
+  const { mode, phase, masks } = state
+  const editable = canEditMasks(state)
   const visible =
     phase === 'warming' ||
     phase === 'recording' ||
@@ -45,7 +48,7 @@ export function PreviewStage({ controller, state, onPick }: Props) {
     <>
       <div className="line">
         <Eye aria-hidden />
-        {sourceName && native ? 'Windows Graphics Capture' : 'Video preview'}
+        Preview
         <span className="spacer" />
         <small className={visible ? 'red' : ''}>{statusLabel(state)}</small>
       </div>
@@ -56,7 +59,7 @@ export function PreviewStage({ controller, state, onPick }: Props) {
           height={CANVAS_HEIGHT}
           role="img"
           aria-label="Private preview of the selected source"
-          className={drawing ? 'draw' : ''}
+          className={editable ? 'draw' : ''}
           onPointerDown={(event) => {
             if (controller.startMask(pointerPosition(event)))
               event.currentTarget.setPointerCapture(event.pointerId)
@@ -67,6 +70,9 @@ export function PreviewStage({ controller, state, onPick }: Props) {
             void controller.finishMask(pointerPosition(event))
           }
         />
+        {editable && !masks.length && (
+          <p className="tip">Drag over anything you want to hide</p>
+        )}
         {mode === 'review' && (
           <div className="review">
             Output covered
@@ -91,7 +97,7 @@ const HEADINGS = {
 
 function EmptyStage({ controller, state, onPick }: Props) {
   const mode = state.mode as keyof typeof HEADINGS
-  const busy = isBusy(state)
+  const busy = isSourceLocked(state)
   return (
     <div className="empty">
       <div className="emblem">
@@ -104,7 +110,7 @@ function EmptyStage({ controller, state, onPick }: Props) {
       {mode === 'idle' && (
         <p>
           {busy
-            ? 'Stop every output to select a new source.'
+            ? 'Stop recording to choose another window.'
             : 'Start with a window or try a sample slide.'}
         </p>
       )}
