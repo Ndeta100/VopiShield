@@ -43,6 +43,34 @@ struct OutputPass {
                             linearClamp, v.uv + (float2(x, y) - 1.5) / 4 * shrink * texel, 0).rgb;
                 return float4(sum / 16, 1);
             }
+            Texture2D coverage : register(t1);
+            // Alpha says how much of a pixel may be seen, so that covered ones
+            // do not count when levels are averaged.
+            float4 keepPixel(V v) : SV_TARGET {
+                float seen = coverage.Load(int3(v.pos.xy, 0)).r > 0.5 ? 1 : 0;
+                return float4(masked.Load(int3(v.pos.xy, 0)).rgb * seen, seen);
+            }
+            float random(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+            float cloud(float2 p) {
+                float2 i = floor(p), f = frac(p);
+                f = f * f * (3 - 2 * f);
+                return lerp(lerp(random(i), random(i + float2(1, 0)), f.x),
+                            lerp(random(i + float2(0, 1)), random(i + float2(1, 1)), f.x), f.y);
+            }
+            float4 frostPixel(V v) : SV_TARGET {
+                if (coverage.Load(int3(v.pos.xy, 0)).r > 0.5)
+                    return float4(masked.Load(int3(v.pos.xy, 0)).rgb, 1);
+                // The nearest visible colors first, then ever wider averages.
+                float4 sum = 0;
+                [unroll] for (int level = 3; level < 13; ++level)
+                    sum += (1 - sum.a) * masked.SampleLevel(linearClamp, v.uv, level);
+                float3 color = sum.a > 0.001 ? sum.rgb / sum.a : 0.5;
+                // Made-up clouds give it the look of frosted glass.
+                float light = dot(color, float3(0.299, 0.587, 0.114));
+                float mist = cloud(v.pos.xy / 26) * 0.6 + cloud(v.pos.xy / 11 + 40) * 0.4;
+                float strength = 0.08 + 0.16 * mist;
+                return float4(lerp(color, light > 0.45 ? 0.25 : 0.85, strength), 1);
+            }
             // Brightness only: enough to read text.
             float4 grayPixel(V v) : SV_TARGET {
                 return dot(masked.Load(int3(v.pos.xy, 0)).rgb, float3(0.299, 0.587, 0.114));

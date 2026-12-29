@@ -13,6 +13,7 @@ import {
 } from 'react'
 import type { WindowChoice } from '../shared/ipc'
 import { useAppearance } from './lib/appearance'
+import { CoverPanel } from './studio/CoverPanel'
 import { Dock } from './studio/Dock'
 import { HidingPanel } from './studio/HidingPanel'
 import { MaskPanel } from './studio/MaskPanel'
@@ -74,6 +75,7 @@ export function App({ controller }: { controller: StudioController }) {
       <>
         <HidingPanel controller={controller} state={state} />
         <MaskPanel controller={controller} state={state} />
+        <CoverPanel controller={controller} state={state} />
       </>
     ),
     share: <SharePanel controller={controller} state={state} />,

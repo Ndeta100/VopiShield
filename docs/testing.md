@@ -21,6 +21,10 @@ Use synthetic windows with moving frame IDs and a unique fake secret on a second
 
 Run at 1080p30 and 1080p60 on available AMD, Intel and NVIDIA hardware. Report untested combinations. Include an extended session, repeated interruption cycles and a clean install.
 
+## Single parts
+
+`npm run smoke` runs the main checks. Name parts to run them alone, for example `VOPI_ONLY=detail,masks`. The parts `firefox`, `chrome` and `edge` only run by name. They open the real browser with an empty profile, make everything but the page red, change toolbars, tabs and side panels during a recording, and count red pixels in every saved frame. `frosted` and `styles` check the look of covers, and `hang` freezes the dashboard during a recording.
+
 ## Result template
 
 Record build, host version, OS, GPU, driver, source mode, resolution, scenario, expected result, observed result, frame IDs, latency, failures and follow-up. Keep only synthetic evidence. A passing model test alone cannot demonstrate safe video output.

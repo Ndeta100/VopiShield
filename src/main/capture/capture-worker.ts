@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { parentPort, workerData } from 'node:worker_threads'
+import type { PageState } from '../../shared/ipc'
 import type { CaptureWorkerData, FromWorker, ToWorker } from './messages'
 
 /** Command numbers understood by native/capture/addon.cpp. */
@@ -12,6 +13,7 @@ const Command = {
   output: 5,
   resize: 6,
   hide: 7,
+  style: 8,
 } as const
 
 const POLL_INTERVAL_MS = 33
@@ -19,7 +21,7 @@ const HEALTH_INTERVAL_MS = 200
 /** Sent instead of a count when Windows cannot read text here. */
 const CANNOT_READ = 0xffffffff
 
-const { hwnd, addon, hiding } = workerData as CaptureWorkerData
+const { hwnd, addon, hiding, style } = workerData as CaptureWorkerData
 const capture = createRequire(import.meta.url)(addon) as (
   command: number,
   value: number | Buffer,
@@ -27,8 +29,18 @@ const capture = createRequire(import.meta.url)(addon) as (
 const port = parentPort!
 const post = (message: FromWorker) => port.postMessage(message)
 
+/** The order of Capture::PageState in capture.hpp. */
+const PAGE_STATES: PageState[] = ['none', 'unprotected', 'found', 'missing']
+let page = 0
+function reportPage(state: number) {
+  if (state === page) return
+  page = state
+  post({ type: 'page', state: PAGE_STATES[state] ?? 'missing' })
+}
+
 /** Mirrors struct Packet in addon.cpp. A zero handle means no texture. */
 function decode(packet: Buffer) {
+  reportPage(packet.readUInt32LE(44))
   if (!packet.readBigUInt64LE(16)) return null
   return {
     width: packet.readUInt32LE(0),
@@ -62,6 +74,7 @@ function reportFrame(count: number) {
 }
 
 // The rules come first, so the first frame is already checked.
+capture(Command.style, style)
 capture(Command.hide, Buffer.from(hiding))
 reportHidden(capture(Command.start, hwnd).readUInt32LE(40))
 const timer = setInterval(() => {
@@ -117,6 +130,9 @@ port.on('message', (message: ToWorker) => {
       reportHidden(
         capture(Command.hide, Buffer.from(message.data)).readUInt32LE(40),
       )
+      break
+    case 'style':
+      capture(Command.style, message.value)
       break
     case 'release':
       capture(Command.release, message.slot)

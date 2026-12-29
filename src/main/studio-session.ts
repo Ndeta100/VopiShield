@@ -1,7 +1,9 @@
 import type { CoverReason, RecordingInfo } from '../shared/ipc'
 import {
+  DEFAULT_COVER_STYLE,
   DEFAULT_HIDING,
   outputSchema,
+  type CoverStyle,
   type Hiding,
   type Mask,
   type OutputTarget,
@@ -27,6 +29,7 @@ export interface StudioDependencies {
     hwnd: number,
     id: number,
     hiding: Hiding,
+    style: CoverStyle,
     onLoss: () => void,
   ): WindowCapture
   startRecorder(options: {
@@ -83,6 +86,7 @@ export class StudioSession {
   #windowId: number | null = null
   /** Everything is hidden until the dashboard says otherwise. */
   #hiding = DEFAULT_HIDING
+  #style = DEFAULT_COVER_STYLE
   #route: Route | null = null
   readonly #recorders = new Map<OutputTarget, NativeRecorder>()
   readonly #broker = new FrameBroker((session, size) =>
@@ -133,11 +137,17 @@ export class StudioSession {
       return false
     this.disconnect()
     this.#windowId = hwnd
-    this.#capture = this.#deps.startCapture(hwnd, id, this.#hiding, () => {
-      this.disconnect()
-      void this.#deps.guard.request('C')
-      this.#deps.notifyCaptureLost(id)
-    })
+    this.#capture = this.#deps.startCapture(
+      hwnd,
+      id,
+      this.#hiding,
+      this.#style,
+      () => {
+        this.disconnect()
+        void this.#deps.guard.request('C')
+        this.#deps.notifyCaptureLost(id)
+      },
+    )
     return true
   }
 
@@ -149,6 +159,11 @@ export class StudioSession {
   setHiding(rules: Hiding): void {
     this.#hiding = rules
     this.#capture?.hide(rules)
+  }
+
+  setStyle(style: CoverStyle): void {
+    this.#style = style
+    this.#capture?.paint(style)
   }
 
   async cover(): Promise<void> {

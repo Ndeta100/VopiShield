@@ -1,5 +1,6 @@
 import type {
   CoverReason,
+  PageState,
   RecordingInfo,
   ShieldApi,
   WindowChoice,
@@ -12,9 +13,11 @@ import {
   MAX_MASKS,
 } from '../../shared/limits'
 import {
+  DEFAULT_COVER_STYLE,
   DEFAULT_HIDING,
   DEFAULT_VIDEO_SETTINGS,
   SHARE_TARGETS,
+  type CoverStyle,
   type Hiding,
   type Mask,
   type OutputTarget,
@@ -33,8 +36,10 @@ import {
 import {
   loadHiding,
   loadSettings,
+  loadStyle,
   saveHiding,
   saveSettings,
+  saveStyle,
 } from '../lib/settings-storage'
 import { DemoRecorder } from './demo-recorder'
 import { adjust, grab, MIN_MASK_SIZE, nudge, type Grip } from './mask-geometry'
@@ -67,6 +72,10 @@ export interface StudioState {
   hiding: Hiding
   /** Texts hidden now. Null when Windows cannot read text. */
   hidden: number | null
+  /** How everything hidden looks. */
+  style: CoverStyle
+  /** Whether the window is a browser whose tabs can be hidden. */
+  page: PageState
   /** The file being recorded. */
   info: RecordingInfo | null
   shares: Readonly<Record<ShareTarget, SharePhase>>
@@ -93,6 +102,8 @@ export const INITIAL_STATE: StudioState = {
   settings: DEFAULT_VIDEO_SETTINGS,
   hiding: DEFAULT_HIDING,
   hidden: 0,
+  style: DEFAULT_COVER_STYLE,
+  page: 'none',
   info: null,
   shares: { live: 'off', camera: 'off', sound: 'off' },
   speakers: [],
@@ -222,9 +233,12 @@ export class StudioController {
     }
     drawCover(context2d(this.#output))
     const hiding = loadHiding()
-    this.#set({ settings: loadSettings(), hiding })
+    const style = loadStyle()
+    this.#set({ settings: loadSettings(), hiding, style })
+    void this.#api.setStyle(style)
     void this.#api.setHiding(hiding)
     const offHidden = this.#api.onHidden((hidden) => this.#set({ hidden }))
+    const offPage = this.#api.onPage((page) => this.#set({ page }))
     this.#api.status().then(
       ({ online, shortcut }) => this.#set({ online, shortcut }),
       () => this.#set({ online: false, shortcut: false }),
@@ -243,6 +257,7 @@ export class StudioController {
     )
     return () => {
       offHidden()
+      offPage()
       offLoss()
       offEnded()
       offCover()
@@ -329,6 +344,15 @@ export class StudioController {
     this.#set({ hiding })
     saveHiding(hiding)
     void this.#api.setHiding(hiding)
+  }
+
+  /** Applies at once, also while recording. */
+  updateStyle(change: Partial<CoverStyle>): void {
+    const style = { ...this.#state.style, ...change }
+    this.#set({ style })
+    saveStyle(style)
+    void this.#api.setStyle(style)
+    this.#render()
   }
 
   /** Adds a mask in the middle, ready to be moved and resized. */
@@ -600,6 +624,7 @@ export class StudioController {
       applying: false,
       sourceName: '',
       sourceSize: null,
+      page: 'none',
     })
   }
 
@@ -764,7 +789,8 @@ export class StudioController {
       this.#edit = edit
       this.#set({ applying: true })
       // Show the change at once. The GPU follows with the next frame.
-      if (this.#preview) drawMasks(this.#previewContext(this.#preview), masks)
+      if (this.#preview)
+        drawMasks(this.#previewContext(this.#preview), masks, this.#state.style)
       const ok = await this.#api.setMasks([...masks]).catch(() => false)
       if (this.#edit !== edit) return
       this.#edit = null
@@ -821,7 +847,8 @@ export class StudioController {
       return this.#lost()
     try {
       const context = this.#previewContext(this.#preview)
-      paint(context, source, masks)
+      // The GPU has already covered a real window.
+      paint(context, source, native ? [] : masks, this.#state.style)
       if (mode === 'preview' && phase !== 'idle' && this.#demo?.active)
         this.#publishDemo()
       const outline = this.#outline()

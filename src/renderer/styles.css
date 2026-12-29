@@ -618,6 +618,62 @@ aside {
     0 0 0 3px var(--base),
     0 0 0 5px var(--accent);
 }
+/* Two rings show the choice on any color. */
+.swatches [name='cover-color'],
+.swatches [type='color'] {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--edge);
+}
+[data-color='black'] {
+  background: #000;
+}
+[data-color='white'] {
+  background: #fff;
+}
+[data-color='midnight'] {
+  background: #1b2140;
+}
+[data-color='violet'] {
+  background: #6d5cff;
+}
+[data-color='blue'] {
+  background: #1f6bff;
+}
+[data-color='green'] {
+  background: #17b890;
+}
+[data-color='pink'] {
+  background: #e23f86;
+}
+.swatches [type='color'] {
+  padding: 0;
+  overflow: hidden;
+  background: conic-gradient(
+    #ff4d67,
+    #ffb13d,
+    #45e0b0,
+    #1f6bff,
+    #a04dff,
+    #ff4d67
+  );
+}
+.swatches [type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.swatches [type='color']::-webkit-color-swatch {
+  border: 0;
+  opacity: 0;
+}
+.swatches [type='color'][data-used='true'] {
+  box-shadow:
+    0 0 0 3px var(--base),
+    0 0 0 5px var(--accent);
+}
+.note {
+  margin-top: 12px;
+  font-size: 13px;
+}
 .quiet {
   width: 100%;
   margin-top: 26px;

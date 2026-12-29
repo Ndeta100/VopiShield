@@ -2,6 +2,7 @@ import { ipcMain, shell, type BrowserWindow } from 'electron'
 import { z } from 'zod'
 import type { IpcChannel, IpcEvents, IpcRequests } from '../shared/ipc'
 import {
+  coverStyleSchema,
   hidingSchema,
   idSchema,
   masksSchema,
@@ -21,7 +22,9 @@ const payloads = {
   disconnect: z.tuple([]),
   masks: z.tuple([idSchema, idSchema.max(0xffffffff), masksSchema]),
   hiding: z.tuple([hidingSchema]),
+  style: z.tuple([coverStyleSchema]),
   status: z.tuple([]),
+  alive: z.tuple([]),
   cover: z.tuple([]),
   preview: z.tuple([z.boolean()]),
   arm: z.tuple([idSchema]),
@@ -54,6 +57,7 @@ export function registerIpc(
   guard: GuardClient,
   picker: WindowPicker,
   speakers: SpeakerList,
+  onAlive: () => void,
 ): void {
   const handlers: Handlers = {
     windows: () => picker.list(window.getMediaSourceId()),
@@ -64,7 +68,9 @@ export function registerIpc(
     disconnect: () => studio.disconnect(),
     masks: (id, revision, masks) => studio.updateMasks(id, revision, masks),
     hiding: (rules) => studio.setHiding(rules),
+    style: (style) => studio.setStyle(style),
     status: () => guard.status,
+    alive: onAlive,
     cover: () => studio.cover(),
     preview: (demo) => studio.preview(demo),
     arm: (session) => studio.arm(session),

@@ -4,9 +4,10 @@ import { pathToFileURL } from 'node:url'
 import { app, dialog, type BrowserWindow } from 'electron'
 import type { CaptureWorkerData } from './capture/messages'
 import createCaptureWorker from './capture/capture-worker?nodeWorker'
-import { encodeHiding } from './capture/hiding-packet'
+import { encodeHiding, encodeStyle } from './capture/hiding-packet'
 import { startWindowCapture } from './capture/window-capture'
 import { launchGuard, type GuardClient } from './guard/guard-client'
+import { Heartbeat } from './heartbeat'
 import { registerIpc, sendEvent } from './ipc'
 import { logger } from './logger'
 import { nativePaths } from './paths'
@@ -69,16 +70,18 @@ function createStudio(
         destination,
         createProbe(paths.recorder, paths.ffmpeg, planOf),
       ),
-    startCapture: (hwnd, id, hiding, onLoss) => {
+    startCapture: (hwnd, id, hiding, style, onLoss) => {
       const workerData: CaptureWorkerData = {
         hwnd,
         addon: paths.capture,
         hiding: encodeHiding(hiding),
+        style: encodeStyle(style),
       }
       const worker = createCaptureWorker({ workerData })
       return startWindowCapture(worker, parent.webContents, id, {
         onLoss,
         onHidden: (count) => sendEvent(parent, 'hidden', count),
+        onPage: (state) => sendEvent(parent, 'page', state),
       })
     },
     startRecorder: (options) => {
@@ -111,10 +114,32 @@ function confirmClose(parent: BrowserWindow, session: StudioSession): void {
 const CRASH_WINDOW_MS = 60_000
 
 /** Finalizes the recording, then reopens the dashboard covered and idle. */
-function recoverFromCrash(parent: BrowserWindow, session: StudioSession) {
+function recoverFromCrash(
+  parent: BrowserWindow,
+  session: StudioSession,
+): Heartbeat {
   let lastCrash = -Infinity
-  parent.webContents.on('render-process-gone', (_event, { reason }) => {
+  const { webContents } = parent
+  const heartbeat = new Heartbeat(
+    () => sendEvent(parent, 'ping'),
+    () => {
+      // Someone who debugs the dashboard may stop it for as long as they like.
+      if (webContents.isDestroyed() || webContents.isDevToolsOpened()) return
+      if (webContents.isLoadingMainFrame()) return
+      logger.error('The dashboard does not answer')
+      // Ending its process reports it as gone, and the steps below follow.
+      const id = webContents.getOSProcessId()
+      if (id) process.kill(id)
+      else recover('hung')
+    },
+  )
+  parent.on('closed', () => heartbeat.stop())
+  webContents.on('render-process-gone', (_event, { reason }) => recover(reason))
+  return heartbeat
+
+  function recover(reason: string) {
     logger.error('Renderer stopped:', reason)
+    heartbeat.alive()
     session.disconnect()
     const finished = session.finishAll()
     if (reason === 'clean-exit') return
@@ -130,7 +155,7 @@ function recoverFromCrash(parent: BrowserWindow, session: StudioSession) {
       })
       app.quit()
     })
-  })
+  }
 }
 
 async function start(): Promise<void> {
@@ -147,7 +172,7 @@ async function start(): Promise<void> {
   const session = createStudio(main, guardClient)
   studio = session
 
-  recoverFromCrash(main, session)
+  const heartbeat = recoverFromCrash(main, session)
   main.webContents.on('destroyed', () => session.disconnect())
   confirmClose(main, session)
   registerIpc(
@@ -156,6 +181,7 @@ async function start(): Promise<void> {
     guardClient,
     new WindowPicker(),
     new SpeakerList(nativePaths().recorder),
+    () => heartbeat.alive(),
   )
 
   await guardClient.request('C')

@@ -1,9 +1,13 @@
 #pragma once
 #include "masks.hpp"
+#include "frost.hpp"
 #include "output.hpp"
+#include "page.hpp"
 #include "share.hpp"
 #include "watch.hpp"
 #include <array>
+#include <optional>
+#include <utility>
 
 namespace wgc {
 struct Slot {
@@ -18,7 +22,15 @@ struct Slot {
     }
 };
 
+// How covered parts look. Black unless the user chooses otherwise.
+struct CoverStyle {
+    std::array<float, 4> color{0, 0, 0, 1};
+    bool frosted{};
+};
+
 struct Capture {
+    // Reported with every picture.
+    enum class PageState : uint32_t { none, unprotected, found, missing };
     HWND window{};
     DWORD process{}, thread{};
     Size size{};
@@ -44,8 +56,24 @@ struct Capture {
     std::unique_ptr<Watch> watch;
     std::vector<D3D11_RECT> found;
     uint32_t hidden{};
+    CoverStyle style;
+    std::unique_ptr<Frost> frost;
+    // Set while the frame of a browser is hidden.
+    std::unique_ptr<PageFinder> finder;
+    PageArea pages;
+    std::optional<Area> open;
+    uint64_t answered{};
+    // A checked picture that waits for its page measurement.
+    struct {
+        ComPtr<ID3D11Texture2D> picture;
+        std::vector<D3D11_RECT> found;
+        uint32_t hidden{};
+        uint64_t ticket{};
+        bool watched{};
+    } incoming;
+    bool browser{};
     uint32_t version{};
-    bool dirty{}, previewDirty{}, watched{};
+    bool dirty{}, previewDirty{}, watched{}, waiting{};
 
     void configure(uint32_t revision, const Mask *masks, size_t count) {
         if (!revision || revision != version + 1)
@@ -54,19 +82,48 @@ struct Capture {
         version = revision;
         dirty = true;
     }
+    void paint(const CoverStyle &next) {
+        style = next;
+        dirty = latest != nullptr;
+    }
+    // Shows only the page of a browser, not its tabs, address or bookmarks.
+    void hideFrame(bool on) {
+        if (!browser || on == (finder != nullptr))
+            return;
+        finder = on ? std::make_unique<PageFinder>(window) : nullptr;
+        pages = {};
+        open.reset();
+        dirty = latest != nullptr;
+    }
+    PageState pageState() const {
+        if (!browser)
+            return PageState::none;
+        if (!finder)
+            return PageState::unprotected;
+        return open ? PageState::found : PageState::missing;
+    }
+    uint64_t measure() { return finder ? finder->request() : 0; }
     // Applies to the current picture as well, so a still window is checked too.
     void hide(detect::Rules rules) {
         if (!rules.emails && !rules.cards && !rules.keys && rules.words.empty()) {
             watch.reset();
             found.clear();
             hidden = 0;
+            incoming.found.clear();
+            incoming.hidden = 0;
             dirty = latest != nullptr;
         } else if (watch) {
             watch->detector.setRules(std::move(rules));
         } else {
             watch = std::make_unique<Watch>(device.Get(), size, std::move(rules));
+            // The newest picture is the one to check.
+            if (waiting) {
+                latest = incoming.picture;
+                watched = std::exchange(incoming.watched, true);
+                waiting = false;
+            }
             if (latest)
-                watch->submit(context.Get(), latest.Get());
+                watch->submit(context.Get(), latest.Get(), measure());
         }
     }
     ~Capture() {
@@ -81,10 +138,11 @@ struct Capture {
             !IsWindowVisible(window) || IsIconic(window))
             throw E_HANDLE;
     }
-    void start(HWND target, detect::Rules rules) {
+    void start(HWND target, detect::Rules rules, bool pageOnly) {
         window = target;
         thread = GetWindowThreadProcessId(window, &process);
         validate();
+        browser = isBrowser(process);
         auto interop = factory<Interop>(L"Windows.Graphics.Capture.GraphicsCaptureItem", interopId);
         check(interop->CreateForWindow(window, itemId,
                                        reinterpret_cast<void **>(item.GetAddressOf())));
@@ -119,6 +177,7 @@ struct Capture {
         check(device->CreateRenderTargetView(masked.Get(), nullptr, maskedTarget.GetAddressOf()));
         check(device->CreateShaderResourceView(masked.Get(), nullptr, maskedView.GetAddressOf()));
         // Before the first frame, so that nothing is ever shown unchecked.
+        hideFrame(pageOnly);
         hide(std::move(rules));
         check(session->StartCapture());
     }
@@ -160,19 +219,25 @@ struct Capture {
         if (desc.Width != UINT(size.width) || desc.Height != UINT(size.height) ||
             desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
             throw E_INVALIDARG;
+        // From here on the page is measured, so never before the picture.
+        const auto ticket = measure();
         if (watch) {
-            watch->submit(context.Get(), texture.Get());
+            watch->submit(context.Get(), texture.Get(), ticket);
             return;
         }
-        // A picture that was watched may still be in use there.
-        if (!latest || watched) {
+        // A picture that is shown or was watched may still be in use.
+        if (!incoming.picture || incoming.watched) {
             desc.BindFlags = desc.MiscFlags = desc.CPUAccessFlags = 0;
             desc.Usage = D3D11_USAGE_DEFAULT;
-            check(device->CreateTexture2D(&desc, nullptr, latest.ReleaseAndGetAddressOf()));
-            watched = false;
+            check(
+                device->CreateTexture2D(&desc, nullptr, incoming.picture.ReleaseAndGetAddressOf()));
         }
-        context->CopyResource(latest.Get(), texture.Get());
-        dirty = true;
+        context->CopyResource(incoming.picture.Get(), texture.Get());
+        incoming.watched = false;
+        incoming.ticket = ticket;
+        incoming.found.clear();
+        incoming.hidden = 0;
+        waiting = true;
     }
     struct HeldFrame {
         ComPtr<Frame> frame;
@@ -183,33 +248,77 @@ struct Capture {
     void acquire(HeldFrame &held) {
         validate();
         // A frame that cannot be checked yet stays in the pool.
-        if (!watch || watch->ready())
+        if (!waiting && (!watch || watch->ready()))
             check(pool->Next(held.frame.GetAddressOf()));
         if (held.frame)
             refresh(held.frame.Get());
-        // Only a picture whose text was checked replaces the current one.
-        if (watch)
-            if (const auto seen = watch->poll(context.Get())) {
-                latest = seen->picture;
-                watched = dirty = true;
-                hidden = seen->hidden;
-                found.clear();
+        if (watch && !waiting)
+            if (auto seen = watch->poll(context.Get())) {
+                incoming.picture = seen->picture;
+                incoming.watched = waiting = true;
+                incoming.hidden = seen->hidden;
+                incoming.ticket = seen->ticket;
+                incoming.found.clear();
                 for (const auto &box : seen->boxes)
-                    found.push_back({box.left, box.top, box.right, box.bottom});
+                    incoming.found.push_back({box.left, box.top, box.right, box.bottom});
             }
+        // Only a picture whose text was checked, and whose page was measured
+        // after it was taken, replaces the current one.
+        const bool measured =
+            !finder || finder->wait(waiting ? incoming.ticket : 0, std::chrono::milliseconds(4));
+        if (finder && measured) {
+            const auto now = pages.next(GetTickCount64(), finder->page(),
+                                        MulDiv(48, int(GetDpiForWindow(window)), 96));
+            dirty |= now != open;
+            open = now;
+            answered = GetTickCount64();
+        } else if (finder && open && GetTickCount64() - answered > PageArea::patience) {
+            // The browser does not answer.
+            open.reset();
+            pages = {};
+            dirty = true;
+        }
+        if (waiting && measured) {
+            std::swap(latest, incoming.picture);
+            std::swap(watched, incoming.watched);
+            found.swap(incoming.found);
+            hidden = incoming.hidden;
+            waiting = false;
+            dirty = true;
+        }
         if (!dirty || !latest)
             return;
-        // Clear even reused slots before copying exclusively permitted pixels.
-        constexpr float black[4]{0, 0, 0, 1};
-        context->ClearRenderTargetView(maskedTarget.Get(), black);
-        for (const auto &box : visible)
-            context->CopySubresourceRegion(masked.Get(), 0, box.left, box.top, 0, latest.Get(), 0,
-                                           &box);
-        // Nothing reads this texture before the covers below are drawn.
-        if (!found.empty())
-            painter->ClearView(maskedTarget.Get(), black, found.data(), UINT(found.size()));
+        draw();
         dirty = false;
         previewDirty = true;
+    }
+    void draw() {
+        constexpr float black[4]{0, 0, 0, 1};
+        const float *cover = style.frosted ? black : style.color.data();
+        // Clear even reused slots before copying exclusively permitted pixels.
+        context->ClearRenderTargetView(maskedTarget.Get(), cover);
+        std::vector<D3D11_RECT> shown;
+        for (D3D11_BOX box : visible) {
+            if (finder) {
+                const auto part = open ? open->overlap({long(box.left), long(box.top),
+                                                        long(box.right), long(box.bottom)})
+                                       : Area{};
+                if (part.empty())
+                    continue;
+                box = {UINT(part.left), UINT(part.top), 0, UINT(part.right), UINT(part.bottom), 1};
+            }
+            context->CopySubresourceRegion(masked.Get(), 0, box.left, box.top, 0, latest.Get(), 0,
+                                           &box);
+            shown.push_back({long(box.left), long(box.top), long(box.right), long(box.bottom)});
+        }
+        // Nothing reads this texture before the covers below are drawn.
+        if (!found.empty())
+            painter->ClearView(maskedTarget.Get(), cover, found.data(), UINT(found.size()));
+        if (!style.frosted)
+            return;
+        if (!frost)
+            frost = std::make_unique<Frost>(device.Get(), size);
+        frost->draw(painter.Get(), maskedView.Get(), maskedTarget.Get(), shown, found);
     }
     int next() {
         int i = 0;

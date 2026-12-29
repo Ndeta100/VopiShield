@@ -39,7 +39,7 @@ describe('mask edits while an output frame is on its way', () => {
       worker as unknown as Worker,
       {} as WebContents,
       7,
-      { onLoss: vi.fn(), onHidden: vi.fn() },
+      { onLoss: vi.fn(), onHidden: vi.fn(), onPage: vi.fn() },
     )
     return () => {
       capture.stop()

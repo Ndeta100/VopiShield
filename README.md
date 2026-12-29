@@ -1,6 +1,6 @@
 # VopiShield · standalone Windows alpha
 
-Select a window, draw opaque privacy masks, then record it locally or share it through OBS, Zoom, Teams or Discord. If anything stalls, crashes or changes size, the output goes dark until you review it. This build requires Windows and Node.js with npm.
+Select a window, hide what is private, then record it locally or share it through OBS, Zoom, Teams or Discord. If anything stalls, crashes or changes size, the output goes dark until you review it. This build requires Windows and Node.js with npm.
 
 ## Start
 
@@ -8,8 +8,9 @@ Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture mo
 
 1. **Choose a window.** Only that window is recorded, never the rest of your screen.
 2. **Private text is hidden for you**: email addresses, card numbers, passwords and keys. Add names or other words under **Hide automatically**.
-3. **Drag over anything else you want to hide.** It turns black in the video. **Hide an area** does the same with one click. You can add, move or remove areas while recording too.
-4. **Record**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
+3. **Recording a browser?** Click **Hide tabs** to keep its tabs, address bar, bookmarks and side panels out of the video. Tested with Chrome, Edge and Firefox.
+4. **Drag over anything else you want to hide.** It is covered in the video. **Hide an area** does the same with one click. You can add, move or remove areas while recording too.
+5. **Record**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
 
 If the window is closed, minimized or resized, the recording stops and is saved at that point. **Shield now**, or **Ctrl + Shift + F9**, blacks out the whole picture until you choose **Review window** and **Resume output**. After a short stall of the computer the picture goes dark and continues by itself.
 
@@ -35,6 +36,10 @@ Choose a window, hide what you need to, then open the **Share** tab. Everything 
 VopiShield reads the window on this computer and covers private text before a picture reaches a recording, the camera or the live window. The covers follow the text while you scroll. Nothing is saved or sent anywhere. Turn each kind on or off in the **Areas** tab, also while recording.
 
 No detection finds everything. In our tests with generated pages it hid more than 99% of the private texts. Watch the preview, and draw an area over anything that must never show. Text on photos, in moving video, and text that is still being typed can be visible. Checking adds a few hundredths of a second of delay. [How it works](native/detect/README.md)
+
+**Hide tabs** appears when you choose a browser. Only the page stays visible. While VopiShield cannot find the page, for example in the first moment, everything is covered. Edge and Firefox tell VopiShield where the page is through Windows accessibility, which can make very large pages a little slower.
+
+**Look of hidden parts** sets the color of every cover, or a frosted look. Frosted glass is made from the colors around a cover. The hidden text itself is not in the video, so it cannot be recovered the way some blurs can.
 
 ## Masks and sound
 

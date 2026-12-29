@@ -13,7 +13,7 @@ class Watch {
         ComPtr<ID3D11Texture2D> picture, gray, staging;
         ComPtr<ID3D11ShaderResourceView> view;
         ComPtr<ID3D11RenderTargetView> target;
-        std::uint64_t frame{};
+        std::uint64_t frame{}, ticket{};
         State state = State::free;
     };
     // One shown, one being checked, one waiting and the rest on their way.
@@ -36,6 +36,8 @@ public:
         ComPtr<ID3D11Texture2D> picture;
         std::vector<detect::Box> boxes;
         std::uint32_t hidden;
+        // The page measurement that belongs to this picture.
+        std::uint64_t ticket;
     };
 
     Watch(ID3D11Device *device, Size area, detect::Rules rules)
@@ -71,7 +73,7 @@ public:
     }
     bool ready() { return idle() != nullptr; }
 
-    void submit(ID3D11DeviceContext *context, ID3D11Texture2D *source) {
+    void submit(ID3D11DeviceContext *context, ID3D11Texture2D *source, std::uint64_t ticket) {
         Stage *stage = idle();
         if (!stage)
             throw E_UNEXPECTED;
@@ -90,6 +92,7 @@ public:
         context->CopyResource(stage->staging.Get(), stage->gray.Get());
         context->Flush();
         stage->frame = next++;
+        stage->ticket = ticket;
         stage->state = State::copying;
     }
 
@@ -121,7 +124,7 @@ public:
                 if (stage.frame == shown && stage.state != State::free) {
                     stage.state = State::shown;
                     seen = Seen{stage.picture, std::move(found->boxes),
-                                static_cast<std::uint32_t>(found->hidden)};
+                                static_cast<std::uint32_t>(found->hidden), stage.ticket};
                 }
         }
         // Skipped pictures can be used again.

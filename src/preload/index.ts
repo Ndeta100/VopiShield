@@ -94,6 +94,7 @@ sharedTexture.setSharedTextureReceiver(
   },
 )
 on('capture-lost', loss)
+on('ping', () => void invoke('alive'))
 
 /** Resolves on the next matching frame, or false when the source is lost. */
 function awaitFrame(id: number, request: Promise<boolean>): Promise<boolean> {
@@ -135,6 +136,7 @@ const api: ShieldApi = {
     }
   },
   setHiding: (rules) => invoke('hiding', rules),
+  setStyle: (style) => invoke('style', style),
   status: () => invoke('status'),
   cover: () => invoke('cover'),
   preview: (demo) => invoke('preview', demo),
@@ -158,6 +160,7 @@ const api: ShieldApi = {
   },
   onEnded: (listener) => on('ended', listener),
   onHidden: (listener) => on('hidden', listener),
+  onPage: (listener) => on('page', listener),
   onCover: (listener) => on('cover', listener),
 }
 contextBridge.exposeInMainWorld('shield', api)

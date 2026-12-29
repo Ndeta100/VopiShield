@@ -7,9 +7,12 @@ const KINDS = [
   { id: 'emails', label: 'Email addresses' },
   { id: 'cards', label: 'Card numbers' },
   { id: 'keys', label: 'Passwords and keys' },
+  { id: 'browser', label: 'Browser tabs and address' },
 ] as const
 
-function hint({ native, hidden }: StudioState): string {
+function hint({ native, hidden, page }: StudioState): string {
+  if (page === 'missing')
+    return 'Looking for the page in this browser. Everything stays hidden until it is found.'
   if (hidden === null)
     return 'Windows cannot read text on this computer yet. Add English under Windows Settings, Language, or draw areas by hand.'
   if (!native) return 'Found and blacked out for you, also while you scroll.'

@@ -1,14 +1,18 @@
 import {
+  coverStyleSchema,
+  DEFAULT_COVER_STYLE,
   DEFAULT_HIDING,
   DEFAULT_VIDEO_SETTINGS,
   hidingSchema,
   videoSettingsSchema,
+  type CoverStyle,
   type Hiding,
   type VideoSettings,
 } from '../../shared/schemas'
 
 const VIDEO = 'video-settings'
 const HIDING = 'hiding'
+const STYLE = 'cover-style'
 
 function load<T>(
   key: string,
@@ -38,3 +42,7 @@ export const saveSettings = (settings: VideoSettings): void =>
 export const loadHiding = (): Hiding =>
   load(HIDING, hidingSchema, DEFAULT_HIDING)
 export const saveHiding = (hiding: Hiding): void => save(HIDING, hiding)
+
+export const loadStyle = (): CoverStyle =>
+  load(STYLE, coverStyleSchema, DEFAULT_COVER_STYLE)
+export const saveStyle = (style: CoverStyle): void => save(STYLE, style)

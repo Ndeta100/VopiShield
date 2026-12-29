@@ -16,6 +16,19 @@ The main process validates up to 64 rectangles and encodes a little-endian 32-bi
 
 The private texture allows changes even if the source is stationary. During an edit the preview is covered and recording stays disabled until preload accepts a frame matching the new revision. A failed edit or a 2.5-second acknowledgement timeout disconnects the source. Initial preview and removing all masks intentionally show the whole selected window.
 
+## Browser pages
+
+With **Hide tabs**, only the page of a browser is copied. [page.hpp](page.hpp) finds it on a thread of its own: through the child window of the page in Chrome and its relatives, and through UI Automation in Edge and Firefox. It looks through the frame of the browser but never into the page, whose elements can be many.
+
+- A picture is shown only after a measurement that started after it arrived.
+- [page_area.hpp](page_area.hpp) shows a part once it has belonged to the page for 500 ms, and hides it again at once. Toolbars that appear are therefore never visible.
+- While a page loads, the last place is kept for up to 1.5 s with room for a new toolbar. After that, or if the browser does not answer, everything is covered.
+- Firefox draws its address suggestions over the page. They are measured and covered too.
+
+## Look of covers
+
+Covers are one color, or frosted. [frost.hpp](frost.hpp) reads the picture after the covered parts were removed, averages the visible colors around them and adds a made-up pattern. Blurring the text itself could be undone.
+
 ## Protected GPU output
 
 Each output consumes an SDR BGRA texture of its own size, up to 4096 × 4096. The preview uses slots 0–3 at source resolution. Output uses slots 4–7. A window that fits is copied pixel for pixel. A larger one is averaged over the area of each output pixel, because a single sample would break up small text. The [D3D11 output pass](output.hpp) compiles its bundled HLSL during initialization. It clears the output to opaque black, fits the source without cropping and samples only the private masked texture. It never binds the raw capture or preview canvas. An event query confirms GPU completion before handoff.

@@ -1,6 +1,5 @@
 import { useEffect } from 'react'
 import type { ShareTarget } from '../../shared/schemas'
-import { isBrowser } from '../lib/browsers'
 import type { StudioController, StudioState } from './studio-controller'
 
 interface Props {
@@ -94,7 +93,7 @@ export function SharePanel({ controller, state }: Props) {
           </div>
         )
       })}
-      {usesSound && isBrowser(state.sourceName) && (
+      {usesSound && state.page !== 'none' && (
         <p className="warning" role="note">
           Browser sound includes your other tabs. Close them, or open this page
           in a different browser.

@@ -1,3 +1,4 @@
+import type { PageState } from '../../shared/ipc'
 import type { Size } from '../../shared/video-plan'
 
 export interface Ticket {
@@ -10,6 +11,8 @@ export interface CaptureWorkerData {
   addon: string
   /** See encodeHiding. */
   hiding: Uint8Array
+  /** See encodeStyle. */
+  style: number
 }
 
 export type ToWorker =
@@ -20,6 +23,7 @@ export type ToWorker =
   | { type: 'output'; ticket: Ticket; size: Size; revision: number }
   | { type: 'masks'; data: Uint8Array }
   | { type: 'hiding'; data: Uint8Array }
+  | { type: 'style'; value: number }
   | { type: 'release'; slot: number }
 
 interface Texture extends Size {
@@ -32,6 +36,7 @@ export type FromWorker =
   | { type: 'healthy' }
   /** Null when Windows cannot read text on this computer. */
   | { type: 'hidden'; count: number | null }
+  | { type: 'page'; state: PageState }
   | { type: 'denied'; ticket: Ticket; revision: number }
   | ({ type: 'preview'; handle: Uint8Array } & Texture)
   | ({ type: 'output'; ticket: Ticket; name: string } & Texture)

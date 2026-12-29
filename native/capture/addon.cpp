@@ -30,6 +30,8 @@ struct State {
     std::unique_ptr<wgc::Capture> active;
     // Set before the capture starts.
     detect::Rules rules{false, false, false, {}};
+    bool pageOnly{};
+    wgc::CoverStyle style;
     bool initialized{};
     ~State() {
         active.reset();
@@ -44,7 +46,7 @@ void cleanup(void *data) {
 // Reported instead of a count when Windows cannot read text here.
 constexpr uint32_t unavailable = 0xffffffff;
 
-// One flag byte (emails, cards, keys) and UTF-16 words, each ending in zero.
+// One flag byte (emails, cards, keys, browser page only) and UTF-16 words, each ending in zero.
 detect::Rules decodeRules(const void *buffer, size_t length) {
     if (length < 1 || (length - 1) % 2 != 0 || length > 1 + 2 * 64 * 65)
         throw E_INVALIDARG;
@@ -82,7 +84,7 @@ napi_value command(napi_env env, napi_callback_info info) {
         uint32_t width, height, index, version;
         uint64_t handle;
         GUID name;
-        uint32_t hidden;
+        uint32_t hidden, page;
     } packet{};
     try {
         if (op == 0) {
@@ -95,13 +97,15 @@ napi_value command(napi_env env, napi_callback_info info) {
             const auto window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(value));
             try {
                 active = std::make_unique<wgc::Capture>();
-                active->start(window, state.rules);
+                active->style = state.style;
+                active->start(window, state.rules, state.pageOnly);
             } catch (HRESULT error) {
                 if (error != detect::Detector::unavailable)
                     throw;
                 // The dashboard warns, and areas drawn by hand still work.
                 active = std::make_unique<wgc::Capture>();
-                active->start(window, {false, false, false, {}});
+                active->style = state.style;
+                active->start(window, {false, false, false, {}}, state.pageOnly);
                 packet.hidden = unavailable;
             }
         } else if (op == 7) {
@@ -110,7 +114,9 @@ napi_value command(napi_env env, napi_callback_info info) {
             if (napi_get_buffer_info(env, args[1], &buffer, &length) != napi_ok)
                 throw E_INVALIDARG;
             auto rules = decodeRules(buffer, length);
+            state.pageOnly = (static_cast<const uint8_t *>(buffer)[0] & 8) != 0;
             if (active) {
+                active->hideFrame(state.pageOnly);
                 try {
                     active->hide(std::move(rules));
                 } catch (HRESULT error) {
@@ -120,6 +126,12 @@ napi_value command(napi_env env, napi_callback_info info) {
                 }
             } else
                 state.rules = std::move(rules);
+        } else if (op == 8) {
+            // 0x01000000 is frosted. Otherwise 0xRRGGBB is the color.
+            const auto part = [value](int shift) { return float(value >> shift & 0xff) / 255; };
+            state.style = {{part(16), part(8), part(0), 1}, (value & 0x01000000) != 0};
+            if (active)
+                active->paint(state.style);
         } else if (op == 6 && active) {
             active->output.resize(active->size, value >> 16, value & 0xffff);
         } else if ((op == 2 || op == 5) && active) {
@@ -147,6 +159,8 @@ napi_value command(napi_env env, napi_callback_info info) {
             active->configure(value, masks.data(), (length - 4) / sizeof(wgc::Mask));
         } else
             throw E_INVALIDARG;
+        if (active)
+            packet.page = static_cast<uint32_t>(active->pageState());
         if (napi_create_buffer_copy(env, sizeof packet, &packet, nullptr, &result) != napi_ok)
             throw E_OUTOFMEMORY;
         return result;

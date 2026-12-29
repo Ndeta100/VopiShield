@@ -1,10 +1,11 @@
 import { sharedTexture, type WebContents } from 'electron'
 import type { Worker } from 'node:worker_threads'
 import { APPROVAL_TIMEOUT_MS } from '../../shared/limits'
-import type { Hiding, Mask } from '../../shared/schemas'
+import type { PageState } from '../../shared/ipc'
+import type { CoverStyle, Hiding, Mask } from '../../shared/schemas'
 import type { Size } from '../../shared/video-plan'
 import { logger } from '../logger'
-import { encodeHiding } from './hiding-packet'
+import { encodeHiding, encodeStyle } from './hiding-packet'
 import { encodeMasks } from './mask-packet'
 import type { FromWorker, Ticket, ToWorker } from './messages'
 
@@ -27,6 +28,8 @@ export interface WindowCapture {
   update(id: number, revision: number, masks: Mask[]): boolean
   /** Changes what is found and hidden by itself. */
   hide(rules: Hiding): void
+  /** Changes how covers look. */
+  paint(style: CoverStyle): void
   /** Test hook: proves that recording does not depend on the preview. */
   pausePreview(paused: boolean): void
 }
@@ -35,6 +38,7 @@ export interface CaptureEvents {
   onLoss: () => void
   /** Null when Windows cannot read text on this computer. */
   onHidden: (count: number | null) => void
+  onPage: (state: PageState) => void
 }
 
 const FIRST_FRAME_TIMEOUT_MS = 6000
@@ -49,7 +53,7 @@ export function startWindowCapture(
   worker: Worker,
   contents: WebContents,
   id: number,
-  { onLoss, onHidden }: CaptureEvents,
+  { onLoss, onHidden, onPage }: CaptureEvents,
 ): WindowCapture {
   let stopped = false
   let expected = 0
@@ -163,6 +167,9 @@ export function startWindowCapture(
       case 'hidden':
         onHidden(message.count)
         break
+      case 'page':
+        onPage(message.state)
+        break
       case 'denied':
         if (matches(message.ticket) && message.revision === expected) revoke()
         break
@@ -182,6 +189,7 @@ export function startWindowCapture(
     stop,
     revoke,
     hide: (rules) => post({ type: 'hiding', data: encodeHiding(rules) }),
+    paint: (style) => post({ type: 'style', value: encodeStyle(style) }),
     pausePreview: (paused) => post({ type: 'pause-preview', paused }),
     output(session, sequence, size) {
       if (stopped || pending) return Promise.resolve(null)

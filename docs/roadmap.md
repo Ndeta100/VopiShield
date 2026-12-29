@@ -9,7 +9,8 @@
 - [ ] Test standalone distribution and upgrade experience.
 - [x] Add a virtual camera for meeting software.
 - [x] Find and hide private text automatically, also while scrolling.
-- [ ] Hide the tabs, address bar and bookmarks of a browser with one click.
+- [x] Hide the tabs, address bar and bookmarks of a browser with one click.
+- [x] Choose the color of hidden parts, or a frosted look.
 - [ ] Pause and trim recordings, and keep recording when the window is resized.
 
 Keep standalone recording usable without OBS or Vopicast. The milestones below describe the native engine and optional integrations.

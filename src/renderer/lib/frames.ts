@@ -1,5 +1,9 @@
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from '../../shared/limits'
-import type { Mask } from '../../shared/schemas'
+import {
+  DEFAULT_COVER_STYLE,
+  type CoverStyle,
+  type Mask,
+} from '../../shared/schemas'
 
 export interface Point {
   x: number
@@ -56,12 +60,29 @@ export function drawCover(context: CanvasRenderingContext2D): void {
   context.textAlign = 'left'
 }
 
+function fill(
+  context: CanvasRenderingContext2D,
+  { look, color }: CoverStyle,
+): string | CanvasGradient {
+  if (look === 'solid') return color
+  const gradient = context.createLinearGradient(
+    0,
+    0,
+    CANVAS_WIDTH,
+    CANVAS_HEIGHT,
+  )
+  for (let i = 0; i <= 12; i++)
+    gradient.addColorStop(i / 12, i % 2 ? '#b9bfd3' : '#a3a9c0')
+  return gradient
+}
+
 /** Masks round outward. */
 export function drawMasks(
   context: CanvasRenderingContext2D,
   masks: readonly Mask[],
+  style = DEFAULT_COVER_STYLE,
 ): void {
-  context.fillStyle = '#000'
+  context.fillStyle = fill(context, style)
   for (const { x, y, w, h } of masks)
     context.fillRect(
       Math.floor(x),
@@ -91,10 +112,11 @@ export function paint(
   context: CanvasRenderingContext2D,
   source: HTMLCanvasElement,
   masks: readonly Mask[],
+  style = DEFAULT_COVER_STYLE,
 ): void {
   context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
   context.drawImage(source, ...fit(source.width, source.height))
-  drawMasks(context, masks)
+  drawMasks(context, masks, style)
 }
 
 /** Draws the synthetic practice slide. */

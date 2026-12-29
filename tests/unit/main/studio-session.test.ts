@@ -34,6 +34,7 @@ function setup() {
     size: { width: 1344, height: 1440 },
     stop: vi.fn(),
     hide: vi.fn(),
+    paint: vi.fn(),
     revoke: vi.fn(),
     pausePreview: vi.fn(),
     update: vi.fn(() => true),
@@ -54,7 +55,7 @@ function setup() {
   let loseCapture = () => {}
   const deps = {
     guard: { request, status },
-    startCapture: vi.fn((...[, , , onLoss]: StartCapture) => {
+    startCapture: vi.fn((...[, , , , onLoss]: StartCapture) => {
       loseCapture = onLoss
       return capture
     }),

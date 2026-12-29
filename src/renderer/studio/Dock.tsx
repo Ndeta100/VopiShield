@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  PanelTop,
   ChevronDown,
   Shield,
   SquareDashed,
@@ -29,6 +30,8 @@ export function Dock({ controller, state, icon, onPick }: Props) {
   const { sourceName, mode, masks, native, settings } = state
   const locked = isSourceLocked(state)
   const { audio } = settings
+  const browser = state.page !== 'none'
+  const { browser: tabsHidden } = state.hiding
   return (
     <div className="dock glass">
       <div className="dock-side">
@@ -62,6 +65,18 @@ export function Dock({ controller, state, icon, onPick }: Props) {
           <SquareDashed aria-hidden />
           Hide an area
         </button>
+        {browser && (
+          <button
+            id="tabs"
+            className="tool"
+            aria-pressed={tabsHidden}
+            title="Hides the tabs, address, bookmarks and side panels."
+            onClick={() => controller.updateHiding({ browser: !tabsHidden })}
+          >
+            <PanelTop aria-hidden />
+            {tabsHidden ? 'Tabs hidden' : 'Hide tabs'}
+          </button>
+        )}
         <RecordButton controller={controller} state={state} />
         <button
           id="video-audio"

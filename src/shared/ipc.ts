@@ -1,4 +1,10 @@
-import type { Hiding, Mask, OutputTarget, VideoSettings } from './schemas'
+import type {
+  CoverStyle,
+  Hiding,
+  Mask,
+  OutputTarget,
+  VideoSettings,
+} from './schemas'
 import type { VideoPlan } from './video-plan'
 
 export interface GuardStatus {
@@ -26,6 +32,12 @@ export type UpdateResult =
 /** Why the main process latched the cover. */
 export type CoverReason = 'shortcut' | 'timeout' | 'window' | 'offline'
 
+/**
+ * Whether the selected window is a browser, and what is shown of it. Missing:
+ * the page was not found, so everything is covered.
+ */
+export type PageState = 'none' | 'unprotected' | 'found' | 'missing'
+
 /** Renderer to main. The single source of truth for channel names and types. */
 export interface IpcRequests {
   windows: { args: []; result: WindowChoice[] }
@@ -37,7 +49,11 @@ export interface IpcRequests {
   }
   /** What to find and hide, now and for every window chosen later. */
   hiding: { args: [rules: Hiding]; result: void }
+  /** How covers look, now and for every window chosen later. */
+  style: { args: [style: CoverStyle]; result: void }
   status: { args: []; result: GuardStatus }
+  /** Answers the ping event: the dashboard is not frozen. */
+  alive: { args: []; result: void }
   cover: { args: []; result: void }
   preview: { args: [demo: boolean]; result: number | null }
   arm: { args: [session: number]; result: boolean }
@@ -74,6 +90,8 @@ export interface IpcEvents {
   cover: [reason: CoverReason, session: number]
   /** Texts hidden right now. Null when Windows cannot read text. */
   hidden: [count: number | null]
+  page: [state: PageState]
+  ping: []
   /** An output stopped by itself, or its window was closed. */
   ended: [target: OutputTarget]
 }
@@ -85,6 +103,7 @@ export interface ShieldApi {
   disconnect(): Promise<void>
   setMasks(masks: Mask[]): Promise<boolean>
   setHiding(rules: Hiding): Promise<void>
+  setStyle(style: CoverStyle): Promise<void>
   status(): Promise<GuardStatus>
   cover(): Promise<void>
   preview(demo: boolean): Promise<number | null>
@@ -107,5 +126,6 @@ export interface ShieldApi {
   onLoss(listener: () => void): () => void
   onEnded(listener: (target: OutputTarget) => void): () => void
   onHidden(listener: (count: number | null) => void): () => void
+  onPage(listener: (state: PageState) => void): () => void
   onCover(listener: (reason: CoverReason, session: number) => void): () => void
 }

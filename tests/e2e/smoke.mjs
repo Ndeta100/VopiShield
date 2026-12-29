@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, desktopCapturer } from 'electron'
+import { verifyBrowser } from './browsers.mjs'
 import { soak } from './soak.mjs'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -219,7 +220,8 @@ export default async function smoke({
    * Private text is red and everything else is black. A red pixel in a saved
    * frame is a leak. The page scrolls, and new text appears on its own.
    */
-  async function verifyHiding() {
+  async function verifyHiding(look = 'solid') {
+    await click('cover-look-' + look)
     const window = await createTarget(1000, 720)
     // Assembled here, so that secret scanners do not report this file.
     const key = ['sk', 'proj', 'Zt5Rk9QmX2bVn7LwPc4HdJ8sFy3G'].join('-')
@@ -296,7 +298,9 @@ export default async function smoke({
       red > 3 ? [`${index}:${red}`] : [],
     )
     const least = (list, key) => Math.min(...list.map((frame) => frame[key]))
+    await click('cover-look-solid')
     console.log('Hiding', {
+      look,
       frames: hidden.length,
       leaks: leaks.length,
       text: least(hidden.slice(9), 'dark'),
@@ -574,7 +578,7 @@ export default async function smoke({
     console.log('Camera passed', { size, coverDelayMs: delay })
   }
 
-  async function verifyCrashRecovery() {
+  async function verifyCrashRecovery(hang = false) {
     const window = await createTarget(490, 310)
     await pickTarget()
     await record('record')
@@ -582,7 +586,9 @@ export default async function smoke({
     const reloaded = new Promise((resolve) =>
       wc.once('did-finish-load', resolve),
     )
-    wc.forcefullyCrashRenderer()
+    // A frozen dashboard never reports that it is gone.
+    if (hang) void js('for(;;);').catch(() => {})
+    else wc.forcefullyCrashRenderer()
     await reloaded
     await until('document.body.innerText.includes("Protected")')
     await until(
@@ -597,7 +603,9 @@ export default async function smoke({
     if (status !== 0 || stderr)
       throw Error('Crash left a broken file: ' + stderr)
     fs.unlinkSync(file)
-    console.log('Crash recovery passed: file finalized, dashboard covered')
+    console.log(
+      `${hang ? 'Hang' : 'Crash'} recovery passed: file finalized, dashboard covered`,
+    )
   }
 
   /** Plays a quiet tone and checks that covering also silences the file. */
@@ -789,15 +797,86 @@ export default async function smoke({
     window.destroy()
   }
 
+  const browser = (kind) => () =>
+    verifyBrowser(kind, {
+      js,
+      click,
+      until,
+      ffmpeg,
+      configure,
+      async pick(name) {
+        title = name
+        await pickTarget(false)
+      },
+      record: () => record('record'),
+      async finish() {
+        await click('record')
+        await until('document.body.innerText.includes("Recording saved")')
+        return file
+      },
+      disconnect: () =>
+        js('document.querySelector("[aria-label^=Disconnect]")?.click()'),
+      shot: async (name) =>
+        fs.writeFileSync(
+          path.join(screenshots, name),
+          (await wc.capturePage()).toPNG(),
+        ),
+    })
+  /** The chosen color must arrive exactly, in the preview and in the file. */
+  async function verifyStyles() {
+    const window = await createTarget(490, 310)
+    await pickTarget()
+    await js('document.querySelector("[data-color=blue]").click()')
+    await drawNative(0.4, 0.65, 1)
+    const blue = nativePixel(640, 380) + '.join(",")==="31,107,255,255"'
+    await until(blue)
+    await record('record')
+    await wait(900)
+    await click('cover-look-frosted')
+    // Only the pink page is around the area, so the fill is a kind of pink.
+    await until(`(([r,g,b])=>r>g+60&&b>g+20)(${nativePixel(640, 380)})`)
+    await wait(900)
+    fs.writeFileSync(
+      path.join(screenshots, 'frosted.png'),
+      (await wc.capturePage()).toPNG(),
+    )
+    await click('record')
+    await until('document.body.innerText.includes("Recording saved")')
+    const { stdout } = spawnSync(
+      ffmpeg,
+      [
+        ...['-v', 'error', '-i', file, '-vf', 'crop=2:2:iw/2:ih*0.53'],
+        ...['-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'],
+      ],
+      { windowsHide: true, maxBuffer: 1 << 26 },
+    )
+    const near = (at, color) =>
+      color.every((value, i) => Math.abs(stdout[at + i] - value) < 14)
+    const middle = 12 * Math.round(stdout.length / 12 / 4)
+    console.log('Cover color', [...stdout.subarray(middle, middle + 3)])
+    if (!near(middle, [31, 107, 255])) throw Error('Wrong cover color')
+    if (near(stdout.length - 12, [31, 107, 255])) throw Error('Not frosted')
+    fs.unlinkSync(file)
+    await click('cover-look-solid')
+    await js('document.querySelector("[data-color=black]").click()')
+    window.destroy()
+  }
+
   const parts = {
+    styles: verifyStyles,
+    frosted: () => verifyHiding('frosted'),
+    firefox: browser('firefox'),
+    chrome: browser('chrome'),
+    edge: browser('edge'),
     detail: verifyDetail,
-    hiding: verifyHiding,
+    hiding: () => verifyHiding(),
     masks: verifyLiveMasks,
     live: verifyLiveOutput,
     sound: verifySound,
     shared: verifySharedSound,
     camera: verifyCamera,
-    crash: verifyCrashRecovery,
+    crash: () => verifyCrashRecovery(),
+    hang: () => verifyCrashRecovery(true),
     pictures: takePictures,
   }
   if (process.env.VOPI_SOAK) {
@@ -839,11 +918,11 @@ export default async function smoke({
     })
     return app.exit(0)
   }
-  // One part alone, for quick work on it: VOPI_ONLY=detail npm run smoke
+  // Some parts alone, for quick work on them: VOPI_ONLY=detail,masks
   if (process.env.VOPI_ONLY) {
     target.destroy()
     await wait(300)
-    await parts[process.env.VOPI_ONLY]()
+    for (const part of process.env.VOPI_ONLY.split(',')) await parts[part]()
     return app.exit(0)
   }
   if (await js('document.getElementById("program")!==null'))
