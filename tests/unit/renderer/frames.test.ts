@@ -25,6 +25,7 @@ test('opaque masks draw last and round outward', () => {
   const operations: unknown[] = []
   const context = {
     fillStyle: '',
+    clearRect: () => operations.push('clear'),
     drawImage: () => operations.push('video'),
     fillRect(...bounds: number[]) {
       operations.push([this.fillStyle, ...bounds])
@@ -35,5 +36,5 @@ test('opaque masks draw last and round outward', () => {
     { width: 1280, height: 720 } as HTMLCanvasElement,
     [{ x: 12.4, y: 19.2, w: 50.5, h: 90.8 }],
   )
-  expect(operations.slice(1)).toEqual(['video', ['#000', 12, 19, 52, 92]])
+  expect(operations).toEqual(['clear', 'video', ['#000', 12, 19, 52, 92]])
 })

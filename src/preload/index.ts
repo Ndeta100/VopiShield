@@ -145,6 +145,7 @@ const api: ShieldApi = {
   write: (data) => invoke('write', data),
   finish: (target) => invoke('finish', target),
   speakers: () => invoke('speakers'),
+  play: () => invoke('play'),
   reveal: () => invoke('reveal'),
   discard: () => invoke('discard'),
   update: () => invoke('update'),

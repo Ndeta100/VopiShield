@@ -1,4 +1,10 @@
-import type { CoverReason, RecordingInfo, ShieldApi } from '../../shared/ipc'
+import type {
+  CoverReason,
+  RecordingInfo,
+  ShieldApi,
+  WindowChoice,
+} from '../../shared/ipc'
+import type { Size } from '../../shared/video-plan'
 import {
   APPROVAL_TIMEOUT_MS,
   CANVAS_HEIGHT,
@@ -13,7 +19,15 @@ import {
   type ShareTarget,
   type VideoSettings,
 } from '../../shared/schemas'
-import { box, drawCover, drawPractice, paint, type Point } from '../lib/frames'
+import {
+  box,
+  drawCover,
+  drawMasks,
+  drawOutline,
+  drawPractice,
+  paint,
+  type Point,
+} from '../lib/frames'
 import { loadSettings, saveSettings } from '../lib/settings-storage'
 import { DemoRecorder } from './demo-recorder'
 import { adjust, grab, MIN_MASK_SIZE, nudge, type Grip } from './mask-geometry'
@@ -31,6 +45,8 @@ export interface StudioState {
   mode: Mode
   phase: RecordPhase
   sourceName: string
+  /** The window in real pixels. */
+  sourceSize: Size | null
   native: boolean
   masks: readonly Mask[]
   /** Index of the mask being edited. */
@@ -56,6 +72,7 @@ export const INITIAL_STATE: StudioState = {
   mode: 'idle',
   phase: 'idle',
   sourceName: '',
+  sourceSize: null,
   native: false,
   masks: [],
   selected: null,
@@ -116,6 +133,7 @@ const MAX_STALLS = 3
 const SAVED = 'Recording saved to your chosen file.'
 const WINDOW_LOST = 'The window was closed, minimized or resized.'
 const MASK_FAILED = 'An area could not be hidden.'
+const FILE_GONE = 'The recording is no longer available.'
 const INTERRUPTED = 'Recording interrupted. The file may be incomplete.'
 
 type Timer = ReturnType<typeof setInterval>
@@ -145,8 +163,6 @@ export class StudioController {
   #output!: HTMLCanvasElement
   #pending!: HTMLCanvasElement
   #source: HTMLCanvasElement | null = null
-  #sourceWidth = 0
-  #sourceHeight = 0
 
   #epoch = 0
   #session: number | null = null
@@ -217,7 +233,7 @@ export class StudioController {
     }
   }
 
-  listWindows(): Promise<string[]> {
+  listWindows(): Promise<WindowChoice[]> {
     this.notify('')
     return this.#api.windows()
   }
@@ -453,9 +469,12 @@ export class StudioController {
     this.#finished(await this.#api.finish('file').catch(() => false))
   }
 
+  async playRecording(): Promise<void> {
+    if (!(await this.#api.play().catch(() => false))) this.notify(FILE_GONE)
+  }
+
   async revealRecording(): Promise<void> {
-    if (!(await this.#api.reveal().catch(() => false)))
-      this.notify('The recording is no longer available.')
+    if (!(await this.#api.reveal().catch(() => false))) this.notify(FILE_GONE)
   }
 
   async discardRecording(): Promise<void> {
@@ -501,8 +520,18 @@ export class StudioController {
     )
   }
 
+  /** Draws in logical units, whatever the real size of the canvas is. */
+  #previewContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+    const context = context2d(canvas)
+    const x = canvas.width / CANVAS_WIDTH
+    const y = canvas.height / CANVAS_HEIGHT
+    context.setTransform(x, 0, 0, y, 0, 0)
+    context.imageSmoothingQuality = 'high'
+    return context
+  }
+
   #coverPreview(): void {
-    if (this.#preview) drawCover(context2d(this.#preview))
+    if (this.#preview) drawCover(this.#previewContext(this.#preview))
   }
 
   #finished(ok: boolean): void {
@@ -545,6 +574,7 @@ export class StudioController {
       selected: null,
       applying: false,
       sourceName: '',
+      sourceSize: null,
     })
   }
 
@@ -626,9 +656,8 @@ export class StudioController {
       if (epoch !== this.#epoch) return
       if (!source?.width || !source.height) throw new Error('No frame')
       this.#source = source
-      this.#sourceWidth = source.width
-      this.#sourceHeight = source.height
-      this.#set({ native })
+      const { width, height } = source
+      this.#set({ native, sourceSize: { width, height } })
       if (!(await this.#prepare())) return
       // Running outputs stay covered until the user approves the new window.
       this.#set({ sourceName, mode: this.#active ? 'review' : 'preview' })
@@ -709,7 +738,8 @@ export class StudioController {
       const edit = {}
       this.#edit = edit
       this.#set({ applying: true })
-      this.#coverPreview()
+      // Show the change at once. The GPU follows with the next frame.
+      if (this.#preview) drawMasks(this.#previewContext(this.#preview), masks)
       const ok = await this.#api.setMasks([...masks]).catch(() => false)
       if (this.#edit !== edit) return
       this.#edit = null
@@ -754,28 +784,23 @@ export class StudioController {
   }
 
   #render(): void {
-    const { mode, native, masks, phase } = this.#state
+    const { mode, native, masks, phase, sourceSize } = this.#state
     const source = this.#source
     if (this.#edit || !source || !this.#preview) return
     if (mode !== 'preview' && mode !== 'review') return
     if (
       native &&
-      (source.width !== this.#sourceWidth ||
-        source.height !== this.#sourceHeight)
+      (source.width !== sourceSize?.width ||
+        source.height !== sourceSize.height)
     )
       return this.#lost()
     try {
-      const context = context2d(this.#preview)
+      const context = this.#previewContext(this.#preview)
       paint(context, source, masks)
       if (mode === 'preview' && phase !== 'idle' && this.#demo?.active)
         this.#publishDemo()
       const outline = this.#outline()
-      if (outline) {
-        const { x, y, w, h } = outline
-        context.strokeStyle = '#00db99'
-        context.lineWidth = 4
-        context.strokeRect(x, y, w, h)
-      }
+      if (outline) drawOutline(context, outline)
     } catch {
       this.#lost()
     }
@@ -799,7 +824,13 @@ export class StudioController {
     const start = performance.now()
     const ticket = {}
     this.#inflight = ticket
-    context2d(this.#pending).drawImage(this.#preview!, 0, 0)
+    context2d(this.#pending).drawImage(
+      this.#preview!,
+      0,
+      0,
+      CANVAS_WIDTH,
+      CANVAS_HEIGHT,
+    )
     const timeout = () =>
       this.hide('Guard response delayed. Review the window to resume.')
     this.#deadline = setTimeout(timeout, APPROVAL_TIMEOUT_MS)

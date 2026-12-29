@@ -1,4 +1,5 @@
 import type { Mask, OutputTarget, VideoSettings } from './schemas'
+import type { VideoPlan } from './video-plan'
 
 export interface GuardStatus {
   online: boolean
@@ -8,6 +9,14 @@ export interface GuardStatus {
 export interface RecordingInfo {
   encoder: string
   format: 'MP4' | 'WebM' | 'Shared'
+  /** What is really recorded. It can be less than the settings ask for. */
+  video: VideoPlan
+}
+
+/** An open window. The icon is a data URL. */
+export interface WindowChoice {
+  name: string
+  icon: string | null
 }
 
 export type UpdateResult =
@@ -19,7 +28,7 @@ export type CoverReason = 'shortcut' | 'timeout' | 'window' | 'offline'
 
 /** Renderer to main. The single source of truth for channel names and types. */
 export interface IpcRequests {
-  windows: { args: []; result: string[] }
+  windows: { args: []; result: WindowChoice[] }
   select: { args: [index: number, id: number]; result: boolean }
   disconnect: { args: []; result: void }
   masks: {
@@ -47,9 +56,11 @@ export interface IpcRequests {
   finish: { args: [target: OutputTarget]; result: boolean }
   /** Playback devices other than the default one. */
   speakers: { args: []; result: string[] }
-  /** Shows the last finished recording in its folder. */
+  /** Plays the last finished recording in the default player. */
+  play: { args: []; result: boolean }
+  /** Shows it in its folder. */
   reveal: { args: []; result: boolean }
-  /** Moves the last finished recording to the recycle bin. */
+  /** Moves it to the recycle bin. */
   discard: { args: []; result: boolean }
   update: { args: []; result: UpdateResult }
 }
@@ -65,7 +76,7 @@ export interface IpcEvents {
 
 /** API exposed to the dashboard as window.shield. */
 export interface ShieldApi {
-  windows(): Promise<string[]>
+  windows(): Promise<WindowChoice[]>
   select(index: number): Promise<boolean>
   disconnect(): Promise<void>
   setMasks(masks: Mask[]): Promise<boolean>
@@ -84,6 +95,7 @@ export interface ShieldApi {
   write(data: ArrayBuffer): Promise<void>
   finish(target: OutputTarget): Promise<boolean>
   speakers(): Promise<string[]>
+  play(): Promise<boolean>
   reveal(): Promise<boolean>
   discard(): Promise<boolean>
   update(): Promise<UpdateResult>

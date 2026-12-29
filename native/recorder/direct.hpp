@@ -86,6 +86,20 @@ public:
                                        AMFConstructRate(gpu.config.fps, 1)));
         require(component->SetProperty(AMF_VIDEO_ENCODER_TARGET_BITRATE,
                                        amf_int64(gpu.config.mbps) * 1000000));
+        // A still screen needs few bits. Spend the rest when it changes.
+        require(component->SetProperty(
+            AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD,
+            amf_int64(AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD_PEAK_CONSTRAINED_VBR)));
+        require(component->SetProperty(AMF_VIDEO_ENCODER_PEAK_BITRATE,
+                                       amf_int64(gpu.config.mbps) * 2000000));
+        require(component->SetProperty(AMF_VIDEO_ENCODER_VBV_BUFFER_SIZE,
+                                       amf_int64(gpu.config.mbps) * 2000000));
+        require(component->SetProperty(AMF_VIDEO_ENCODER_QUALITY_PRESET,
+                                       amf_int64(AMF_VIDEO_ENCODER_QUALITY_PRESET_QUALITY)));
+        // Older chips may lack these. They only improve the picture.
+        component->SetProperty(AMF_VIDEO_ENCODER_PROFILE,
+                               amf_int64(AMF_VIDEO_ENCODER_PROFILE_HIGH));
+        component->SetProperty(AMF_VIDEO_ENCODER_MAX_QP, amf_int64(30));
         require(component->SetProperty(AMF_VIDEO_ENCODER_B_PIC_PATTERN, amf_int64(0)));
         require(
             component->SetProperty(AMF_VIDEO_ENCODER_IDR_PERIOD, amf_int64(gpu.config.fps * 2)));
@@ -101,6 +115,13 @@ public:
         wgc::check(device->CreateVideoProcessorEnumerator(&desc, formats.GetAddressOf()));
         wgc::check(device->CreateVideoProcessor(formats.Get(), 0, processor.GetAddressOf()));
         video->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), 0, FALSE);
+        // Drivers default to the colors of standard-definition TV. Players
+        // expect BT.709, which is also what the stream says it contains.
+        D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb{}, hd{};
+        hd.YCbCr_Matrix = 1;
+        hd.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+        video->VideoProcessorSetStreamColorSpace(processor.Get(), 0, &rgb);
+        video->VideoProcessorSetOutputColorSpace(processor.Get(), &hd);
         input(gpu.snapshot.Get(), picture.GetAddressOf());
         input(gpu.shield.Get(), cover.GetAddressOf());
     }

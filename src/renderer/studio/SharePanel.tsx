@@ -1,12 +1,7 @@
-import { Cast } from 'lucide-react'
 import { useEffect } from 'react'
 import type { ShareTarget } from '../../shared/schemas'
 import { isBrowser } from '../lib/browsers'
-import {
-  isSharing,
-  type StudioController,
-  type StudioState,
-} from './studio-controller'
+import type { StudioController, StudioState } from './studio-controller'
 
 interface Props {
   controller: StudioController
@@ -46,65 +41,65 @@ export function SharePanel({ controller, state }: Props) {
   const usesSound = state.settings.audio || speaker !== null
 
   return (
-    <article>
-      <details className="sharing" open={isSharing(state) || undefined}>
-        <summary className="line">
-          <Cast aria-hidden />
-          Share live (optional)
-        </summary>
-        {SHARES.map(({ target, label, help }) => {
-          const share = shares[target]
-          const ready = canStart && (target !== 'sound' || speaker !== null)
-          return (
-            <div className="share" key={target}>
-              <div>
-                <strong>{label}</strong>
-                <p id={`${target}-help`}>{help}</p>
-                {target === 'sound' && (
-                  <select
-                    aria-label="Playback device for shared sound"
-                    value={speaker ?? ''}
-                    disabled={share !== 'off'}
-                    onFocus={() => void controller.loadSpeakers()}
-                    onChange={({ target: { value } }) =>
-                      controller.chooseSpeaker(value === '' ? null : +value)
-                    }
-                  >
-                    <option value="">
-                      {speakers.length ? 'Choose a device' : 'No second device'}
+    <>
+      <h2>Share live</h2>
+      <p>
+        {state.native
+          ? 'Use the protected picture in other apps.'
+          : 'Choose a window first.'}
+      </p>
+      {SHARES.map(({ target, label, help }) => {
+        const share = shares[target]
+        const ready = canStart && (target !== 'sound' || speaker !== null)
+        return (
+          <div className="share" key={target}>
+            <div>
+              <strong>{label}</strong>
+              <p id={`${target}-help`}>{help}</p>
+              {target === 'sound' && (
+                <select
+                  aria-label="Playback device for shared sound"
+                  value={speaker ?? ''}
+                  disabled={share !== 'off'}
+                  onFocus={() => void controller.loadSpeakers()}
+                  onChange={({ target: { value } }) =>
+                    controller.chooseSpeaker(value === '' ? null : +value)
+                  }
+                >
+                  <option value="">
+                    {speakers.length ? 'Choose a device' : 'No second device'}
+                  </option>
+                  {speakers.map((name, index) => (
+                    <option key={index} value={index}>
+                      {name}
                     </option>
-                    {speakers.map((name, index) => (
-                      <option key={index} value={index}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <button
-                id={target}
-                className={share === 'on' ? 'danger' : ''}
-                aria-label={`${ACTIONS[share]} ${label.toLowerCase()}`}
-                aria-describedby={`${target}-help`}
-                disabled={share === 'off' ? !ready : share !== 'on'}
-                onClick={() =>
-                  void (share === 'on'
-                    ? controller.stopShare(target)
-                    : controller.startShare(target))
-                }
-              >
-                {ACTIONS[share]}
-              </button>
+                  ))}
+                </select>
+              )}
             </div>
-          )
-        })}
-        {usesSound && isBrowser(state.sourceName) && (
-          <p className="warning" role="note">
-            Browser sound includes your other tabs. Close them, or open this
-            page in a different browser.
-          </p>
-        )}
-      </details>
-    </article>
+            <button
+              id={target}
+              className={share === 'on' ? 'danger' : ''}
+              aria-label={`${ACTIONS[share]} ${label.toLowerCase()}`}
+              aria-describedby={`${target}-help`}
+              disabled={share === 'off' ? !ready : share !== 'on'}
+              onClick={() =>
+                void (share === 'on'
+                  ? controller.stopShare(target)
+                  : controller.startShare(target))
+              }
+            >
+              {ACTIONS[share]}
+            </button>
+          </div>
+        )
+      })}
+      {usesSound && isBrowser(state.sourceName) && (
+        <p className="warning" role="note">
+          Browser sound includes your other tabs. Close them, or open this page
+          in a different browser.
+        </p>
+      )}
+    </>
   )
 }

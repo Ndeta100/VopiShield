@@ -29,6 +29,7 @@ function setup() {
   })
   const slot = { name: 'texture', release: vi.fn<() => void>() }
   const capture = {
+    size: { width: 1344, height: 1440 },
     stop: vi.fn(),
     revoke: vi.fn(),
     pausePreview: vi.fn(),
@@ -111,7 +112,11 @@ describe('approval', () => {
     await expect(t.requestFrame(id, 1)).resolves.toMatchObject({
       name: t.slot.name,
     })
-    expect(t.capture.output).toHaveBeenCalledWith(id, 1, 720)
+    expect(t.capture.output).toHaveBeenCalledWith(
+      id,
+      1,
+      expect.objectContaining({ width: 1344, height: 1440 }),
+    )
   })
 
   test('a preview alone delivers nothing', async () => {
@@ -431,14 +436,13 @@ describe('several outputs', () => {
     )
   })
 
-  test('outputs must share one resolution', async () => {
+  test('the camera keeps a standard size next to a sharper file', async () => {
     await t.record()
-    await expect(
-      t.studio.begin(
-        true,
-        { ...DEFAULT_VIDEO_SETTINGS, height: 1080 },
-        'camera',
-      ),
-    ).rejects.toThrow('resolution')
+    await start('camera')
+    expect(t.deps.startRecorder).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        video: expect.objectContaining({ width: 1920, height: 1080 }) as object,
+      }),
+    )
   })
 })

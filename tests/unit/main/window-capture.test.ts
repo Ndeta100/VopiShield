@@ -11,6 +11,7 @@ import {
 vi.mock('electron', () => ({ sharedTexture: {} }))
 vi.mock('../../../src/main/logger', () => ({ logger: { warn: vi.fn() } }))
 
+const size = { width: 1280, height: 720 }
 const ticket = { session: 1, sequence: 1 }
 const mask = { x: 0, y: 0, w: 100, h: 100 }
 
@@ -47,17 +48,17 @@ describe('mask edits while an output frame is on its way', () => {
   })
 
   test('the frame is requested again with the new masks', () => {
-    void capture.output(1, 1, 720)
+    void capture.output(1, 1, size)
     expect(capture.update(7, 1, [mask])).toBe(true)
     expect(posted.mock.calls.map(([message]) => message)).toMatchObject([
       { type: 'output', revision: 0 },
       { type: 'masks' },
-      { type: 'output', ticket, height: 720, revision: 1 },
+      { type: 'output', ticket, size, revision: 1 },
     ])
   })
 
   test('a frame with the old masks is never delivered', async () => {
-    const frame = capture.output(1, 1, 720)
+    const frame = capture.output(1, 1, size)
     capture.update(7, 1, [mask])
     output(0, 4)
     expect(posted).toHaveBeenLastCalledWith({ type: 'release', slot: 4 })
@@ -67,7 +68,7 @@ describe('mask edits while an output frame is on its way', () => {
 
   test('only a denial for the current masks counts', async () => {
     const settled = vi.fn()
-    const frame = capture.output(1, 1, 720).then(settled)
+    const frame = capture.output(1, 1, size).then(settled)
     capture.update(7, 1, [mask])
     reply({ type: 'denied', ticket, revision: 0 })
     await Promise.resolve()
@@ -78,7 +79,7 @@ describe('mask edits while an output frame is on its way', () => {
   })
 
   test('without the new frame, the request still times out', async () => {
-    const frame = capture.output(1, 1, 720)
+    const frame = capture.output(1, 1, size)
     capture.update(7, 1, [mask])
     output(0, 4)
     vi.advanceTimersByTime(1000)

@@ -1,16 +1,18 @@
+import type { Size } from '../../shared/video-plan'
 import type { OutputSlot } from '../capture/window-capture'
 
-type Produce = (session: number) => Promise<OutputSlot | null>
+type Produce = (session: number, size: Size) => Promise<OutputSlot | null>
 
 /**
  * Lets several outputs share one capture worker, which renders one frame at a
- * time. Requests that arrive during a render share the next frame, so more
- * outputs do not mean more GPU work.
+ * time. Requests for the same size that arrive during a render share the next
+ * frame, so more outputs do not mean more GPU work.
  */
 export class FrameBroker {
   readonly #produce: Produce
   #waiting: {
     session: number
+    size: Size
     resolve: (slot: OutputSlot | null) => void
   }[] = []
   #serving = false
@@ -19,9 +21,9 @@ export class FrameBroker {
     this.#produce = produce
   }
 
-  request(session: number): Promise<OutputSlot | null> {
+  request(session: number, size: Size): Promise<OutputSlot | null> {
     return new Promise((resolve) => {
-      this.#waiting.push({ session, resolve })
+      this.#waiting.push({ session, size, resolve })
       if (!this.#serving) void this.#serve()
     })
   }
@@ -29,11 +31,15 @@ export class FrameBroker {
   async #serve(): Promise<void> {
     this.#serving = true
     for (let first; (first = this.#waiting[0]);) {
-      const { session } = first
+      const { session, size } = first
+      const matches = (one: { session: number; size: Size }) =>
+        one.session === session &&
+        one.size.width === size.width &&
+        one.size.height === size.height
       // A frame approved for one session must never reach another.
-      const batch = this.#waiting.filter((one) => one.session === session)
-      this.#waiting = this.#waiting.filter((one) => one.session !== session)
-      const slot = await this.#produce(session).catch(() => null)
+      const batch = this.#waiting.filter(matches)
+      this.#waiting = this.#waiting.filter((one) => !matches(one))
+      const slot = await this.#produce(session, size).catch(() => null)
       const leases = slot && share(slot, batch.length)
       batch.forEach(({ resolve }, index) => resolve(leases?.[index] ?? null))
     }

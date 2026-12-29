@@ -63,10 +63,10 @@ function createStudio(
     openDemoFile,
     prepareCamera: () => prepareCamera(parent, paths.cameraSetup),
     chooseDestination: (native) => chooseDestination(parent, native),
-    selectEncoder: (destination, settings) =>
+    selectEncoder: (destination, planOf) =>
       selectEncoder(
         destination,
-        createProbe(paths.recorder, paths.ffmpeg, settings),
+        createProbe(paths.recorder, paths.ffmpeg, planOf),
       ),
     startCapture: (hwnd, id, onLoss) => {
       const workerData: CaptureWorkerData = { hwnd, addon: paths.capture }
@@ -74,7 +74,7 @@ function createStudio(
       return startWindowCapture(worker, parent.webContents, id, onLoss)
     },
     startRecorder: (options) => {
-      logger.info('Output with', options.codec, options.settings)
+      logger.info('Output with', options.codec, options.video)
       return launchRecorder({
         ...options,
         binary: paths.recorder,

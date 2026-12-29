@@ -10,6 +10,7 @@
     "src/shared",
     "tests/native",
     "tests/unit/main",
+    "tests/unit/shared",
     "*.config.ts"
   ]
 }

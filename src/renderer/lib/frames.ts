@@ -7,7 +7,7 @@ export interface Point {
 }
 
 /** Within this many display pixels of an edge, a mask snaps to the edge. */
-const SNAP = 6
+const SNAP = 9
 
 export function box(a: Point, b: Point): Mask {
   return {
@@ -56,15 +56,11 @@ export function drawCover(context: CanvasRenderingContext2D): void {
   context.textAlign = 'left'
 }
 
-/** Masks are drawn last and round outward. */
-export function paint(
+/** Masks round outward. */
+export function drawMasks(
   context: CanvasRenderingContext2D,
-  source: HTMLCanvasElement,
   masks: readonly Mask[],
 ): void {
-  context.fillStyle = '#090c10'
-  context.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
-  context.drawImage(source, ...fit(source.width, source.height))
   context.fillStyle = '#000'
   for (const { x, y, w, h } of masks)
     context.fillRect(
@@ -73,6 +69,32 @@ export function paint(
       Math.ceil(w) + 1,
       Math.ceil(h) + 1,
     )
+}
+
+/** Marks a mask with a border and a handle on each corner. */
+export function drawOutline(
+  context: CanvasRenderingContext2D,
+  { x, y, w, h }: Mask,
+): void {
+  context.fillStyle = '#0008'
+  context.fillRect(x, y, w, h)
+  context.strokeStyle = '#fff'
+  context.lineWidth = 2
+  context.strokeRect(x, y, w, h)
+  context.fillStyle = '#fff'
+  for (const left of [x, x + w])
+    for (const top of [y, y + h]) context.fillRect(left - 4, top - 4, 8, 8)
+}
+
+/** Draws a source with its masks on top. */
+export function paint(
+  context: CanvasRenderingContext2D,
+  source: HTMLCanvasElement,
+  masks: readonly Mask[],
+): void {
+  context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
+  context.drawImage(source, ...fit(source.width, source.height))
+  drawMasks(context, masks)
 }
 
 /** Draws the synthetic practice slide. */

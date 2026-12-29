@@ -5,11 +5,17 @@ import {
   type OutputTarget,
   type VideoSettings,
 } from '../shared/schemas'
+import { planVideo, type Size, type VideoPlan } from '../shared/video-plan'
 import type { OutputSlot, WindowCapture } from './capture/window-capture'
 import type { GuardClient } from './guard/guard-client'
 import type { DemoFile } from './recording/demo-file'
 import { FrameBroker } from './recording/frame-broker'
-import { ENCODER_NAMES, type Codec, type Sink } from './recording/encoding'
+import {
+  ENCODER_NAMES,
+  planFor,
+  type Codec,
+  type Sink,
+} from './recording/encoding'
 import type { NativeRecorder } from './recording/native-recorder'
 
 /** Everything with a side effect, so the approval rules can be unit tested. */
@@ -19,7 +25,7 @@ export interface StudioDependencies {
   startRecorder(options: {
     destination: string | null
     codec: Sink
-    settings: VideoSettings
+    video: VideoPlan
     audioWindow?: number
     speaker?: string
     requestFrame(session: number, sequence: number): Promise<OutputSlot | null>
@@ -29,11 +35,22 @@ export interface StudioDependencies {
   /** False when the user declines to install the camera component. */
   prepareCamera(): Promise<boolean>
   chooseDestination(native: boolean): Promise<string | null>
-  selectEncoder(destination: string, settings: VideoSettings): Promise<Codec>
+  selectEncoder(
+    destination: string,
+    planOf: (codec: Codec) => VideoPlan,
+  ): Promise<Codec>
   openDemoFile(path: string): DemoFile
   notifyCover(reason: CoverReason, session: number): void
   notifyEnded(target: OutputTarget): void
   notifyCaptureLost(id: number): void
+}
+
+/** The practice slide is drawn on a canvas of a fixed size. */
+const DEMO_VIDEO: VideoPlan = { width: 1280, height: 720, fps: 30, mbps: 4 }
+
+function sizeOf(source: WindowCapture | null): Size {
+  if (!source?.size) throw new Error('No frame yet')
+  return source.size
 }
 
 /** An approval bound to one guard session and one source. */
@@ -59,9 +76,9 @@ export class StudioSession {
   #windowId: number | null = null
   #route: Route | null = null
   readonly #recorders = new Map<OutputTarget, NativeRecorder>()
-  readonly #broker = new FrameBroker((session) => this.#render(session))
-  /** All outputs share one rendered size. */
-  #height = 0
+  readonly #broker = new FrameBroker((session, size) =>
+    this.#render(session, size),
+  )
   #sequence = 0
   #demoFile: DemoFile | null = null
   #destination: string | null = null
@@ -191,20 +208,35 @@ export class StudioSession {
       if (target === 'camera' && !(await this.#deps.prepareCamera()))
         return null
       this.#assertCanBegin(target, native, source)
-      return this.#beginNative(target, null, target, settings, speaker)
+      return this.#beginNative(
+        target,
+        null,
+        target,
+        planVideo(sizeOf(source), settings, target),
+        speaker,
+      )
     }
     const destination = await this.#deps.chooseDestination(native)
     if (!destination) return null
-    const codec = native
-      ? await this.#deps.selectEncoder(destination, settings)
-      : null
+    if (native) {
+      const plan = planVideo(sizeOf(source), settings)
+      const planOf = (codec: Codec) => planFor(codec, plan, settings.quality)
+      const codec = await this.#deps.selectEncoder(destination, planOf)
+      this.#assertCanBegin(target, native, source)
+      return this.#beginNative(
+        target,
+        destination,
+        codec,
+        planOf(codec),
+        null,
+        settings.audio,
+      )
+    }
     this.#assertCanBegin(target, native, source)
-
-    if (codec) return this.#beginNative(target, destination, codec, settings)
     if (!/\.webm$/i.test(destination)) throw new Error('Choose a WebM file')
     this.#demoFile = this.#deps.openDemoFile(destination)
     this.#destination = destination
-    return { encoder: 'Chromium · VP8', format: 'WebM' }
+    return { encoder: 'Chromium · VP8', format: 'WebM', video: DEMO_VIDEO }
   }
 
   write(data: ArrayBuffer): void {
@@ -270,22 +302,19 @@ export class StudioSession {
     target: OutputTarget,
     destination: string | null,
     codec: Sink,
-    settings: VideoSettings,
+    video: VideoPlan,
     speaker: string | null = null,
+    audio = speaker !== null,
   ): Promise<RecordingInfo> {
-    if (this.#recorders.size && settings.height !== this.#height)
-      throw new Error('Outputs must share one resolution')
-    this.#height = settings.height
-    const audio = speaker !== null || (target === 'file' && settings.audio)
     const recorder = this.#deps.startRecorder({
       destination,
       codec,
-      settings,
+      video,
       ...(audio && this.#windowId !== null
         ? { audioWindow: this.#windowId }
         : {}),
       ...(speaker !== null ? { speaker } : {}),
-      requestFrame: (session) => this.#broker.request(session),
+      requestFrame: (session) => this.#broker.request(session, video),
       onFault: (reason, session) => {
         // A late timeout must not cover the session that replaced it.
         if (this.#route?.session === session) this.fault(reason, session)
@@ -304,10 +333,11 @@ export class StudioSession {
     if (this.#route?.armed && this.#route.source)
       recorder.arm(this.#route.session)
     if (target !== 'file')
-      return { encoder: 'Protected GPU output', format: 'Shared' }
+      return { encoder: 'Protected GPU output', format: 'Shared', video }
     return {
       encoder: ENCODER_NAMES[codec as Codec],
       format: codec === 'vp8' ? 'WebM' : 'MP4',
+      video,
     }
   }
 
@@ -331,12 +361,12 @@ export class StudioSession {
     return route
   }
 
-  async #render(session: number): Promise<OutputSlot | null> {
+  async #render(session: number, size: Size): Promise<OutputSlot | null> {
     // The guard only accepts rising numbers, whichever output is asking.
     const sequence = ++this.#sequence
     const route = await this.#approve(session, sequence)
     if (!route?.source) return null
-    const slot = await route.source.output(session, sequence, this.#height)
+    const slot = await route.source.output(session, sequence, size)
     if (!slot) return null
     if (this.#route !== route || !this.#deps.guard.status.online) {
       slot.release()

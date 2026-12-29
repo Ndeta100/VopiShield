@@ -17,14 +17,17 @@ function lockDown(session: Session, devServer: string | undefined): void {
 
 export function createMainWindow(devServer: string | undefined): BrowserWindow {
   const window = new BrowserWindow({
-    width: 1250,
-    height: 840,
-    minWidth: 990,
-    minHeight: 730,
+    width: 1320,
+    height: 860,
+    minWidth: 980,
+    minHeight: 680,
     autoHideMenuBar: true,
+    // The dashboard draws its own title bar. Windows keeps its three buttons.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#00000000', symbolColor: '#8d95ab', height: 52 },
     title: 'VopiShield',
     icon: join(import.meta.dirname, '../../resources/icon.png'),
-    backgroundColor: '#101219',
+    backgroundColor: '#080a14',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,

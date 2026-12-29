@@ -1,4 +1,4 @@
-import { SquareDashed, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 import { MAX_MASKS } from '../../shared/limits'
 import type { StudioController, StudioState } from './studio-controller'
 
@@ -20,8 +20,8 @@ function hint({ applying, masks }: StudioState): string {
   if (masks.length >= MAX_MASKS)
     return `${MAX_MASKS} areas in use. Remove one to add another.`
   if (masks.length)
-    return 'Drag an area to move it, or its edge to resize it. Areas stay in place when the content scrolls.'
-  return 'Nothing is hidden yet. Drag over the preview to black something out. You can do this while recording too.'
+    return 'Drag an area to move it, or an edge to resize it. Areas stay in place when the page scrolls.'
+  return 'Nothing is hidden yet. Drag over the preview to black something out, also while recording.'
 }
 
 /** True when the source is visible here and no mask update is in flight. */
@@ -32,13 +32,8 @@ export function MaskPanel({ controller, state }: Props) {
   const { masks, selected } = state
   const locked = !canEditMasks(state)
   return (
-    <article>
-      <div className="line">
-        <SquareDashed aria-hidden />
-        Hidden areas
-        <span className="spacer" />
-        <small>{masks.length}</small>
-      </div>
+    <>
+      <h2>Hidden areas</h2>
       <p>{hint(state)}</p>
       <div className="list">
         {masks.map((_, index) => (
@@ -71,6 +66,6 @@ export function MaskPanel({ controller, state }: Props) {
           </div>
         ))}
       </div>
-    </article>
+    </>
   )
 }

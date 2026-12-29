@@ -18,7 +18,7 @@ The private texture allows changes even if the source is stationary. During an e
 
 ## Protected GPU output
 
-The local recorder consumes a fixed 1280 × 720 SDR BGRA texture. The preview uses slots 0–2 at source resolution. Output uses slots 3–5. The [D3D11 output pass](output.hpp) compiles its bundled HLSL during initialization. It clears the output to opaque black, fits the source without cropping and samples only the private masked texture. It never binds the raw capture or preview canvas. An event query confirms GPU completion before handoff.
+Each output consumes an SDR BGRA texture of its own size, up to 4096 × 4096. The preview uses slots 0–3 at source resolution. Output uses slots 4–7. A window that fits is copied pixel for pixel. A larger one is averaged over the area of each output pixel, because a single sample would break up small text. The [D3D11 output pass](output.hpp) compiles its bundled HLSL during initialization. It clears the output to opaque black, fits the source without cropping and samples only the private masked texture. It never binds the raw capture or preview canvas. An event query confirms GPU completion before handoff.
 
 Electron main binds a recording session to one capture instance. After a successful frame check it sends the worker a single-use request with the session, sequence and mask revision. The worker asks the addon for operation 5. It checks the revision and polls capture even when preview delivery is paused. A static source may reuse the latest masked frame. If no output slot is available the request fails closed.
 

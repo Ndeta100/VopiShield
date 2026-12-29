@@ -168,6 +168,53 @@ export default async function smoke({
     return sources.filter(({ name }) => name === 'VopiShield Live Output')
   }
 
+  /** Records lines one pixel wide. They must survive in the saved file. */
+  async function verifyDetail() {
+    const window = await createTarget(701, 903)
+    await window.webContents.executeJavaScript(
+      'document.body.style.cssText="margin:0;background:repeating-linear-gradient(90deg,#000 0 "+1/devicePixelRatio+"px,#fff 0 "+2/devicePixelRatio+"px);height:100vh";0',
+    )
+    await pickTarget(false)
+    await configure('original', 60, 'window')
+    await record('record')
+    await wait(1500)
+    await click('record')
+    await until('document.body.innerText.includes("Recording saved")')
+    const source = await js(
+      '(()=>{const c=document.getElementById("wgc").content.firstElementChild;return [c.width,c.height]})()',
+    )
+    const run = (...args) =>
+      spawnSync(ffmpeg, args, { windowsHide: true, maxBuffer: 1 << 26 })
+    const [, width, height] =
+      /Video:.* (\d+)x(\d+)/.exec(run('-i', file).stderr.toString()) ?? []
+    const { stdout } = run(
+      '-v',
+      'error',
+      '-ss',
+      '1',
+      '-i',
+      file,
+      '-frames:v',
+      '1',
+      '-vf',
+      'format=gray,crop=200:1:200:500',
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'gray',
+      '-',
+    )
+    let contrast = 0
+    for (let i = 1; i < stdout.length; i++)
+      contrast += Math.abs(stdout[i] - stdout[i - 1]) / (stdout.length - 1)
+    fs.unlinkSync(file)
+    window.destroy()
+    console.log('Detail', { source, video: [+width, +height], contrast })
+    if (+width - source[0] > 1 || +height - source[1] > 1 || +width < source[0])
+      throw Error('The video does not have the size of the window')
+    if (!(contrast > 180)) throw Error('Fine detail was lost')
+  }
+
   /** Hides an area during a recording and checks every saved frame. */
   async function verifyLiveMasks() {
     const window = await createTarget(490, 310)
@@ -211,6 +258,31 @@ export default async function smoke({
       }
       return seen.join()
     }
+    // Players assume BT.709. The page is rgb(200,40,130).
+    const { stdout: pixel } = spawnSync(
+      ffmpeg,
+      [
+        '-v',
+        'error',
+        '-ss',
+        '0.7',
+        '-i',
+        file,
+        '-frames:v',
+        '1',
+        '-vf',
+        'scale=in_color_matrix=bt709:in_range=tv,format=rgb24,crop=2:2:iw*0.3:ih*0.8,scale=1:1',
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'rgb24',
+        '-',
+      ],
+      { windowsHide: true },
+    )
+    console.log('Saved color', [...pixel])
+    if ([200, 40, 130].some((want, i) => !(Math.abs(pixel[i] - want) <= 6)))
+      throw Error('Colors changed')
     const inside = colors(640, 400)
     const outside = colors(400, 600)
     fs.unlinkSync(file)
@@ -418,8 +490,10 @@ export default async function smoke({
     )
     wc.forcefullyCrashRenderer()
     await reloaded
-    await until('document.body.innerText.includes("Native guard online")')
-    await until('document.body.innerText.includes("Your preview is private")')
+    await until('document.body.innerText.includes("Protected")')
+    await until(
+      'document.body.innerText.includes("Record a window, not your secrets")',
+    )
     window.destroy()
     const { status, stderr } = spawnSync(
       ffmpeg,
@@ -437,7 +511,7 @@ export default async function smoke({
     const window = await createTarget(490, 310)
     await playTone(window)
     await pickTarget()
-    await configure(720, 30, 4)
+    await configure(720, 30)
     await click('video-audio')
     await record('record')
     await wait(1200)
@@ -476,7 +550,7 @@ export default async function smoke({
   }
 
   const target = await createTarget(490, 310)
-  async function pickTarget() {
+  async function pickTarget(bright = true) {
     await js('document.querySelector(".source").click()')
     await until(
       'Array.from(document.querySelectorAll("dialog button span")).some(el=>el.textContent.includes("' +
@@ -491,9 +565,10 @@ export default async function smoke({
     await until(
       'document.querySelector(".source").innerText.includes("' + title + '")',
     )
-    await until(
-      'document.querySelector("canvas").getContext("2d").getImageData(640,360,1,1).data[0]>170',
-    )
+    if (bright)
+      await until(
+        'document.querySelector("canvas").getContext("2d").getImageData(1280,720,1,1).data[0]>170',
+      )
 
     await until('document.querySelector("#mask")?.disabled===false')
   }
@@ -527,11 +602,11 @@ export default async function smoke({
         clickCount: 1,
         x: Math.round(
           bounds.x +
-            (x === 0 ? 5 : x === 1 ? bounds.width - 5 : x * bounds.width),
+            (x === 0 ? 7 : x === 1 ? bounds.width - 7 : x * bounds.width),
         ),
         y: Math.round(
           bounds.y +
-            (y === 0 ? 5 : y === 1 ? bounds.height - 5 : y * bounds.height),
+            (y === 0 ? 7 : y === 1 ? bounds.height - 7 : y * bounds.height),
         ),
       })
       await wait(80)
@@ -575,6 +650,93 @@ export default async function smoke({
   console.log(
     'GPU pixels verified before compositing: addition, overlap, removal, full mask and reapply',
   )
+  /** Pictures of every screen, to look at. They are never committed. */
+  async function takePictures() {
+    const shot = async (name) => {
+      await wait(450)
+      const picture = await wc.capturePage()
+      fs.writeFileSync(path.join(screenshots, name), picture.toPNG())
+    }
+    const window = await createTarget(900, 640)
+    await pickTarget()
+    await drawNative(0.4, 0.6, 1)
+    await shot('look-areas.png')
+    await record('record')
+    await click('tab-share')
+    await wait(1200)
+    await shot('look-recording.png')
+    await click('shield')
+    await shot('look-shield.png')
+    await click('record')
+    await until('document.body.innerText.includes("Recording saved")')
+    await js('document.querySelector(".empty button").click()')
+    await click('tab-settings')
+    await click('theme-light')
+    await js(
+      'document.querySelector("[data-accent=blue][name=accent]").click()',
+    )
+    await shot('look-light.png')
+    await js('document.querySelector(".source").click()')
+    await shot('look-picker.png')
+    window.destroy()
+  }
+
+  const parts = {
+    detail: verifyDetail,
+    masks: verifyLiveMasks,
+    live: verifyLiveOutput,
+    sound: verifySound,
+    shared: verifySharedSound,
+    camera: verifyCamera,
+    crash: verifyCrashRecovery,
+    pictures: takePictures,
+  }
+  if (process.env.VOPI_SOAK) {
+    target.destroy()
+    await wait(300)
+    const window = await createTarget(
+      ...(process.env.VOPI_SIZE ?? '1200x800').split('x').map(Number),
+    )
+    await window.webContents.executeJavaScript(
+      'setInterval(()=>{document.title=document.title;document.body.style.borderTop=(Date.now()%9)+"px solid #000"},40);0',
+    )
+    await soak(Number(process.env.VOPI_SOAK), {
+      js,
+      wait,
+      async start() {
+        await pickTarget(false)
+        await configure('original', 60, 'window')
+        await record('record')
+        await share('live', true)
+        // Another copy of the app may already run the camera.
+        const camera = await share('camera', true).then(
+          () => true,
+          () => false,
+        )
+        const second = await js(`(()=>{
+          const s=document.querySelector("#sound").closest(".share").querySelector("select")
+          if(s.options.length<2)return false
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,"0")
+          s.dispatchEvent(new Event("change",{bubbles:true}));return true
+        })()`)
+        if (second) await share('sound', true)
+        return [
+          'file',
+          'live',
+          ...(camera ? ['camera'] : []),
+          ...(second ? ['sound'] : []),
+        ]
+      },
+    })
+    return app.exit(0)
+  }
+  // One part alone, for quick work on it: VOPI_ONLY=detail npm run smoke
+  if (process.env.VOPI_ONLY) {
+    target.destroy()
+    await wait(300)
+    await parts[process.env.VOPI_ONLY]()
+    return app.exit(0)
+  }
   if (await js('document.getElementById("program")!==null'))
     throw Error('Recorder should not use the renderer')
   // Put a cyan tile only on the visible preview. It must never enter the feed.
@@ -588,32 +750,25 @@ export default async function smoke({
     }
   })()`)
   await until(
-    'document.querySelector("canvas").getContext("2d").getImageData(500,270,1,1).data[2]===255',
+    'document.querySelector("canvas").getContext("2d").getImageData(1000,540,1,1).data[2]===255',
   )
-  async function configure(height, fps, mbps) {
+  async function configure(resolution, fps, shape = 'wide') {
     await js(`(() => {
-      const previous = localStorage.getItem('video-settings')
-      try {
-        for (const [key,value] of Object.entries({height:${height},fps:${fps},mbps:${mbps}})){
-          const control=document.getElementById('video-'+key)
-          control.value=String(value)
-          control.dispatchEvent(new Event('change',{bubbles:true}))
-        }
-      } finally {
-        if(previous===null)localStorage.removeItem('video-settings')
-        else localStorage.setItem('video-settings',previous)
-      }
+      for (const option of ['resolution-${resolution}','fps-${fps}','shape-${shape}'])
+        document.getElementById('video-'+option).click()
     })()`)
   }
-  await configure(1080, 60, 12)
-  await wait(200)
+  await configure(1080, 60)
+  await click('tab-settings')
+  await wait(300)
   fs.writeFileSync(
     path.join(screenshots, 'settings.png'),
     (await wc.capturePage()).toPNG(),
   )
+  await click('tab-areas')
   await click('record')
   await until('document.body.innerText.includes("Stop recording")')
-  await until('document.body.innerText.includes("1080p · 60 FPS · 12 Mbps")')
+  await until('document.body.innerText.includes("1920 × 1080 · 60 fps")')
   await wait(850)
   pausePreview(true)
   await wait(120)
@@ -639,7 +794,7 @@ export default async function smoke({
   target.webContents.invalidate()
   target.setPosition(200, 150)
   await until(
-    'document.querySelector("canvas").getContext("2d").getImageData(400,350,1,1).data[1]>200',
+    'document.querySelector("canvas").getContext("2d").getImageData(800,700,1,1).data[1]>200',
   )
   await until(black(640, 360) + '&&' + nativePixel(400, 350) + '[1]>200')
   await wait(1050)
@@ -708,7 +863,7 @@ export default async function smoke({
     target.webContents.invalidate()
     target.setPosition(200 + i, 150)
     await until(
-      'document.querySelector("canvas").getContext("2d").getImageData(400,350,1,1).data[' +
+      'document.querySelector("canvas").getContext("2d").getImageData(800,700,1,1).data[' +
         (green ? 1 : 0) +
         ']>170',
     )
@@ -726,50 +881,14 @@ export default async function smoke({
     'document.querySelector(".source").innerText.includes("Select a window")',
   )
   console.log('Synthetic window capture and loss passed')
-  if (process.env.VOPI_SOAK) {
-    const window = await createTarget(1200, 800)
-    await window.webContents.executeJavaScript(
-      'setInterval(()=>{document.title=document.title;document.body.style.borderTop=(Date.now()%9)+"px solid #000"},40);0',
-    )
-    await soak(Number(process.env.VOPI_SOAK), {
-      js,
-      wait,
-      async start() {
-        await pickTarget()
-        await configure(720, 30, 4)
-        await record('record')
-        await share('live', true)
-        // Another copy of the app may already run the camera.
-        const camera = await share('camera', true).then(
-          () => true,
-          () => false,
-        )
-        const second = await js(`(()=>{
-          const s=document.querySelector("#sound").closest(".share").querySelector("select")
-          if(s.options.length<2)return false
-          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,"0")
-          s.dispatchEvent(new Event("change",{bubbles:true}));return true
-        })()`)
-        if (second) await share('sound', true)
-        return [
-          'file',
-          'live',
-          ...(camera ? ['camera'] : []),
-          ...(second ? ['sound'] : []),
-        ]
-      },
-    })
-    return app.exit(0)
+  for (const [name, part] of Object.entries(parts)) {
+    if (name === 'pictures') continue
+    await part()
+    await configure(720, 30)
   }
-  await verifyLiveMasks()
-  await verifyLiveOutput()
-  await verifySound()
-  await verifySharedSound()
-  await verifyCamera()
-  await verifyCrashRecovery()
   const portrait = await createTarget(360, 580)
   await pickTarget()
-  await configure(720, 30, 4)
+  await configure(720, 30)
   await until('!document.querySelector("#record").disabled')
   await click('record')
   await until('document.body.innerText.includes("Stop recording")')

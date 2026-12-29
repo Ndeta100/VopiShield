@@ -2,6 +2,7 @@
 #include "abi.hpp"
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace wgc {
@@ -12,6 +13,10 @@ struct OutputPass {
     ComPtr<ID3D11VertexShader> vertex;
     ComPtr<ID3D11PixelShader> pixel;
     ComPtr<ID3D11SamplerState> sampler;
+    ComPtr<ID3D11Buffer> footprint;
+    struct Footprint {
+        float texelX, texelY, shrink, unused;
+    } values{};
     D3D11_VIEWPORT viewport{};
 
     static ComPtr<ID3DBlob> compile(const char *entry, const char *profile) {
@@ -23,10 +28,20 @@ struct OutputPass {
                 v.pos = float4(v.uv * float2(2,-2) + float2(-1,1), 0, 1);
                 return v;
             }
+            cbuffer Footprint : register(b0) { float2 texel; float shrink; float unused; };
             Texture2D masked : register(t0);
             SamplerState linearClamp : register(s0);
             float4 outputPixel(V v) : SV_TARGET {
-                return float4(masked.Sample(linearClamp, v.uv).rgb, 1);
+                if (shrink <= 1.01)
+                    return float4(masked.SampleLevel(linearClamp, v.uv, 0).rgb, 1);
+                // Average everything one output pixel covers. A single sample
+                // would skip rows and break up small text.
+                float3 sum = 0;
+                for (int y = 0; y < 4; ++y)
+                    for (int x = 0; x < 4; ++x)
+                        sum += masked.SampleLevel(
+                            linearClamp, v.uv + (float2(x, y) - 1.5) / 4 * shrink * texel, 0).rgb;
+                return float4(sum / 16, 1);
             }
         )";
         ComPtr<ID3DBlob> code;
@@ -54,16 +69,27 @@ struct OutputPass {
         desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
         desc.MaxAnisotropy = 1;
         check(device->CreateSamplerState(&desc, sampler.GetAddressOf()));
-        resize(source, height);
+        D3D11_BUFFER_DESC constants{};
+        constants.ByteWidth = sizeof(Footprint);
+        constants.Usage = D3D11_USAGE_DEFAULT;
+        constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        check(device->CreateBuffer(&constants, nullptr, footprint.GetAddressOf()));
+        resize(source, width, height);
     }
-    void resize(Size source, UINT resolution) {
-        if (resolution != 720 && resolution != 1080)
+    void resize(Size source, UINT toWidth, UINT toHeight) {
+        if (toWidth < 160 || toHeight < 160 || toWidth > 4096 || toHeight > 4096 || toWidth % 2 ||
+            toHeight % 2)
             throw E_INVALIDARG;
-        height = resolution;
-        width = height * 16 / 9;
-        const float scale = std::min(float(width) / source.width, float(height) / source.height);
+        width = toWidth;
+        height = toHeight;
+        float scale = std::min(float(width) / source.width, float(height) / source.height);
+        // Odd window sizes are padded to even ones. Keep pixels exact there.
+        if (scale > 1 && scale <= 1.01f)
+            scale = 1;
         const float w = source.width * scale, h = source.height * scale;
-        viewport = {(width - w) / 2, (height - h) / 2, w, h, 0, 1};
+        // Whole offsets, so that an unscaled window stays pixel for pixel.
+        viewport = {std::floor((width - w) / 2), std::floor((height - h) / 2), w, h, 0, 1};
+        values = {1.f / source.width, 1.f / source.height, 1 / scale, 0};
     }
 
     void draw(ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *masked,
@@ -75,6 +101,8 @@ struct OutputPass {
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(vertex.Get(), nullptr, 0);
         ctx->PSSetShader(pixel.Get(), nullptr, 0);
+        ctx->UpdateSubresource(footprint.Get(), 0, nullptr, &values, 0, 0);
+        ctx->PSSetConstantBuffers(0, 1, footprint.GetAddressOf());
         ctx->PSSetSamplers(0, 1, sampler.GetAddressOf());
         ctx->PSSetShaderResources(0, 1, &masked);
         ctx->Draw(3, 0);

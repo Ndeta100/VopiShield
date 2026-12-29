@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import type { VideoSettings } from '../../shared/schemas'
+import type { VideoPlan } from '../../shared/video-plan'
 import type { OutputSlot } from '../capture/window-capture'
 import { logger } from '../logger'
 import { videoArgs, type Sink } from './encoding'
@@ -23,7 +23,7 @@ export interface RecorderOptions {
   audioWindow?: number
   /** Where shared sound plays. */
   speaker?: string
-  settings: VideoSettings
+  video: VideoPlan
   requestFrame: (
     session: number,
     sequence: number,
@@ -58,7 +58,7 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
       options.ffmpeg,
       options.destination ?? '-',
       options.codec,
-      ...videoArgs(options.settings),
+      ...videoArgs(options.video),
       ...(options.audioWindow ? [String(options.audioWindow)] : []),
       ...(options.speaker ? [options.speaker] : []),
     ],

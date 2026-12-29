@@ -8,13 +8,13 @@ Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture mo
 
 1. **Choose a window.** Only that window is recorded, never the rest of your screen.
 2. **Drag over anything you want to hide.** It turns black in the video. **Hide an area** does the same with one click. You can add, move or remove areas while recording too.
-3. **Record video**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
+3. **Record**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
 
 If the window is closed, minimized or resized, the recording stops and is saved at that point. **Shield now**, or **Ctrl + Shift + F9**, blacks out the whole picture until you choose **Review window** and **Resume output**. After a short stall of the computer the picture goes dark and continues by itself.
 
 ## Share it live
 
-Choose a window, hide what you need to, then open **Share live**. Everything there runs at the same time as a recording, and each output starts and stops on its own.
+Choose a window, hide what you need to, then open the **Share** tab. Everything there runs at the same time as a recording, and each output starts and stops on its own.
 
 | Output          | How to use it                                                                                                                  | Needs                           |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
@@ -33,7 +33,7 @@ Choose a window, hide what you need to, then open **Share live**. Everything the
 
 - Drag an area to move it, or its edge to resize it. With the keyboard, select it in the list and use the arrow keys, with **Shift** to resize.
 - An area hides what is under it from the moment you add it. Anything recorded earlier stays in the file.
-- **App sound** records only the selected app and is muted while the shield is on. It needs Windows 11. Windows separates sound by app and not by tab, so a browser's other tabs are included. Open what you share in a different browser to keep them apart.
+- **Sound on**, next to the record button, records only the selected app and is muted while the shield is on. It needs Windows 11. Windows separates sound by app and not by tab, so a browser's other tabs are included. Open what you share in a different browser to keep them apart.
 - After saving, use **Show in folder** or **Delete recording**.
 
 ## Limits
@@ -48,7 +48,7 @@ The [C++ module](native/capture/README.md) captures the selected window only. Mi
 
 ## GPU privacy masks
 
-With a selected Windows app, the capture module applies up to 64 fixed black rectangles before the GPU texture enters the preview. Drag within six display pixels of an edge to snap to it. Edges are rounded outward and padded by a source pixel. The preview blinks during an edit; the recording does not.
+With a selected Windows app, the capture module applies up to 64 fixed black rectangles before the GPU texture enters the preview. Drag within nine display pixels of an edge to snap to it. Edges are rounded outward and padded by a source pixel.
 
 The demo slide uses the canvas path only. To test Direct3D, choose a real window containing dummy information. The initial local preview shows the selected content until you draw a mask.
 
@@ -58,7 +58,7 @@ Window recordings default to H.264 MP4 at 30 fps. **Auto encoder** checks hardwa
 
 GPU direct keeps uncompressed video in GPU memory through masking, color conversion and H.264 encoding. Only compressed video goes to the MP4 writer. The other recording paths still transfer raw pixels through CPU memory. Game performance depends on the system and workload.
 
-The recorder receives a dedicated 1280 × 720 frame with your masks applied. The window keeps its aspect ratio, with black bars where needed. The recorder stays covered during **Review window** until you select **Resume output**.
+The recorder receives a dedicated frame with your masks applied. By default it has the exact size of the window, so text stays as sharp as on your screen. Under **Settings** you can choose a lower resolution, a smaller file, 30 or 60 fps, or a 16:9 shape with black bars. The longest side is at most 4096 pixels. Encoders without the direct GPU path fall back to 30 fps for very large windows. The recorder stays covered during **Review window** until you select **Resume output**.
 
 Other apps receive the same output through the [camera](native/camera/README.md) or the live window.
 

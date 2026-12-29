@@ -189,29 +189,35 @@ struct Capture {
         // acquire() applies a pending mask change before anything is drawn.
         if (revision != version || !latest)
             return -1;
-        for (int i = poolSize; i < 2 * poolSize; ++i) {
-            auto &slot = slots[i];
-            if (slot.busy)
-                continue;
-            // Only retire idle slots. Previous recordings may still own a lease.
-            if (slot.texture) {
-                D3D11_TEXTURE2D_DESC desc{};
-                slot.texture->GetDesc(&desc);
-                if (desc.Height != output.height) {
-                    CloseHandle(slot.handle);
-                    slot.handle = nullptr;
-                    slot.target.Reset();
-                    slot.texture.Reset();
+        // Outputs can have different sizes. Reuse a texture that fits before
+        // replacing one that does not.
+        for (const bool replace : {false, true}) {
+            for (int i = poolSize; i < 2 * poolSize; ++i) {
+                auto &slot = slots[i];
+                if (slot.busy)
+                    continue;
+                // Only retire idle slots. Previous recordings may still own a lease.
+                if (slot.texture) {
+                    D3D11_TEXTURE2D_DESC desc{};
+                    slot.texture->GetDesc(&desc);
+                    if (desc.Width != output.width || desc.Height != output.height) {
+                        if (!replace)
+                            continue;
+                        CloseHandle(slot.handle);
+                        slot.handle = nullptr;
+                        slot.target.Reset();
+                        slot.texture.Reset();
+                    }
                 }
+                if (!slot.texture)
+                    allocate(slot, output.width, output.height, true);
+                HeldFrame held;
+                acquire(held);
+                output.draw(context.Get(), maskedView.Get(), slot.target.Get());
+                finish();
+                slot.busy = true;
+                return i;
             }
-            if (!slot.texture)
-                allocate(slot, output.width, output.height, true);
-            HeldFrame held;
-            acquire(held);
-            output.draw(context.Get(), maskedView.Get(), slot.target.Get());
-            finish();
-            slot.busy = true;
-            return i;
         }
         return -1;
     }

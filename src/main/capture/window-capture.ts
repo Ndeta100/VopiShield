@@ -2,6 +2,7 @@ import { sharedTexture, type WebContents } from 'electron'
 import type { Worker } from 'node:worker_threads'
 import { APPROVAL_TIMEOUT_MS } from '../../shared/limits'
 import type { Mask } from '../../shared/schemas'
+import type { Size } from '../../shared/video-plan'
 import { logger } from '../logger'
 import { encodeMasks } from './mask-packet'
 import type { FromWorker, Ticket, ToWorker } from './messages'
@@ -12,13 +13,15 @@ export interface OutputSlot {
   release(): void
 }
 export interface WindowCapture {
+  /** The window in real pixels. Null until the first frame arrives. */
+  readonly size: Size | null
   stop(): void
   /** Drops an outstanding output request. */
   revoke(): void
   output(
     session: number,
     sequence: number,
-    height: number,
+    size: Size,
   ): Promise<OutputSlot | null>
   update(id: number, revision: number, masks: Mask[]): boolean
   /** Test hook: proves that recording does not depend on the preview. */
@@ -41,10 +44,11 @@ export function startWindowCapture(
 ): WindowCapture {
   let stopped = false
   let expected = 0
+  let source: Size | null = null
   let heartbeat: NodeJS.Timeout | undefined
   let pending: {
     ticket: Ticket
-    height: number
+    size: Size
     resolve: (slot: OutputSlot | null) => void
     timer: NodeJS.Timeout
   } | null = null
@@ -92,8 +96,8 @@ export function startWindowCapture(
       return release(slot)
     if (
       revision !== expected ||
-      height !== pending.height ||
-      width !== (pending.height * 16) / 9 ||
+      width !== pending.size.width ||
+      height !== pending.size.height ||
       slot < FIRST_OUTPUT_SLOT
     ) {
       revoke()
@@ -110,6 +114,7 @@ export function startWindowCapture(
       release(slot)
       return post({ type: 'sent' })
     }
+    source = { width, height }
     let texture: Electron.SharedTextureImported | undefined
     try {
       texture = sharedTexture.importSharedTexture({
@@ -159,27 +164,30 @@ export function startWindowCapture(
   })
 
   return {
+    get size() {
+      return source
+    },
     stop,
     revoke,
     pausePreview: (paused) => post({ type: 'pause-preview', paused }),
-    output(session, sequence, height) {
+    output(session, sequence, size) {
       if (stopped || pending) return Promise.resolve(null)
       const ticket = { session, sequence }
       return new Promise((resolve) => {
         const timer = setTimeout(revoke, APPROVAL_TIMEOUT_MS)
-        pending = { ticket, height, resolve, timer }
-        post({ type: 'output', ticket, height, revision: expected })
+        pending = { ticket, size, resolve, timer }
+        post({ type: 'output', ticket, size, revision: expected })
       })
     },
-    update(source, revision, masks) {
-      if (stopped || source !== id || revision !== expected + 1) return false
+    update(sourceId, revision, masks) {
+      if (stopped || sourceId !== id || revision !== expected + 1) return false
       const data = encodeMasks(revision, masks)
       expected = revision
       post({ type: 'masks', data })
       // Ask again with the new masks, so an edit does not interrupt output.
       if (pending) {
-        const { ticket, height } = pending
-        post({ type: 'output', ticket, height, revision })
+        const { ticket, size } = pending
+        post({ type: 'output', ticket, size, revision })
       }
       return true
     },

@@ -1,3 +1,5 @@
+import type { Size } from '../../shared/video-plan'
+
 export interface Ticket {
   session: number
   sequence: number
@@ -13,13 +15,11 @@ export type ToWorker =
   /** The preview texture reached the renderer: poll for the next one. */
   | { type: 'sent' }
   | { type: 'pause-preview'; paused: boolean }
-  | { type: 'output'; ticket: Ticket; height: number; revision: number }
+  | { type: 'output'; ticket: Ticket; size: Size; revision: number }
   | { type: 'masks'; data: Uint8Array }
   | { type: 'release'; slot: number }
 
-interface Texture {
-  width: number
-  height: number
+interface Texture extends Size {
   slot: number
   revision: number
 }

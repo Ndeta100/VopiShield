@@ -68,7 +68,7 @@ napi_value command(napi_env env, napi_callback_info info) {
             active = std::make_unique<wgc::Capture>();
             active->start(reinterpret_cast<HWND>(static_cast<UINT_PTR>(value)));
         } else if (op == 6 && active) {
-            active->output.resize(active->size, value);
+            active->output.resize(active->size, value >> 16, value & 0xffff);
         } else if ((op == 2 || op == 5) && active) {
             const int slot = op == 5 ? active->protectedFrame(value) : active->next();
             if (slot >= 0) {

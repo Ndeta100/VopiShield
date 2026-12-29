@@ -1,25 +1,29 @@
 import { z } from 'zod'
 import { CANVAS_HEIGHT, CANVAS_WIDTH, MAX_MASKS } from './limits'
 
-/** Keep in step with VideoSettings::parse in native/recorder/settings.hpp. */
 export const VIDEO_OPTIONS = {
-  height: [720, 1080],
+  /** Original keeps every pixel of the window. The others are heights. */
+  resolution: ['original', '1440', '1080', '720'],
   fps: [30, 60],
-  mbps: [4, 6, 8, 12, 16, 20],
+  quality: ['best', 'balanced', 'small'],
+  /** The shape of the window itself, or 16:9 with bars around it. */
+  shape: ['window', 'wide'],
 } as const
 
 export const videoSettingsSchema = z.strictObject({
-  height: z.literal(VIDEO_OPTIONS.height),
+  resolution: z.literal(VIDEO_OPTIONS.resolution),
   fps: z.literal(VIDEO_OPTIONS.fps),
-  mbps: z.literal(VIDEO_OPTIONS.mbps),
+  quality: z.literal(VIDEO_OPTIONS.quality),
+  shape: z.literal(VIDEO_OPTIONS.shape),
   /** Record the selected app's own sound. Never the microphone. */
   audio: z.boolean(),
 })
 export type VideoSettings = z.infer<typeof videoSettingsSchema>
 export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
-  height: 720,
-  fps: 30,
-  mbps: 4,
+  resolution: 'original',
+  fps: 60,
+  quality: 'best',
+  shape: 'window',
   audio: false,
 }
 

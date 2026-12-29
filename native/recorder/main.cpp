@@ -232,8 +232,8 @@ struct Recorder {
     }
 };
 
-// VopiRecorder <ffmpeg> <file> <codec> [height fps mbps [audio window [device]]]
-// VopiRecorder <ffmpeg> --probe <codec> [height fps mbps]
+// VopiRecorder <ffmpeg> <file> <codec> [size fps mbps [audio window [device]]]
+// VopiRecorder <ffmpeg> --probe <codec> [size fps mbps]
 // VopiRecorder --speakers
 //
 // Three codecs share the output instead of saving it, and ignore the first two

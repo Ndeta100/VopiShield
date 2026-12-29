@@ -34,6 +34,7 @@ const payloads = {
   write: z.tuple([z.instanceof(ArrayBuffer)]),
   finish: z.tuple([outputSchema]),
   speakers: z.tuple([]),
+  play: z.tuple([]),
   reveal: z.tuple([]),
   discard: z.tuple([]),
   update: z.tuple([]),
@@ -71,6 +72,10 @@ export function registerIpc(
     write: (data) => studio.write(data),
     finish: (target) => studio.finish(target),
     speakers: () => speakers.list(),
+    play: async () => {
+      const file = studio.lastFile
+      return file !== null && (await shell.openPath(file)) === ''
+    },
     reveal: () => {
       const file = studio.lastFile
       if (file) shell.showItemInFolder(file)

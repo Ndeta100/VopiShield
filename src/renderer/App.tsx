@@ -1,27 +1,59 @@
-import { LockKeyhole, Shield, ShieldCheck } from 'lucide-react'
-import { useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Cast,
+  ShieldCheck,
+  SlidersHorizontal,
+  SquareDashed,
+} from 'lucide-react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
+import type { WindowChoice } from '../shared/ipc'
+import { useAppearance } from './lib/appearance'
+import { Dock } from './studio/Dock'
 import { MaskPanel } from './studio/MaskPanel'
 import { PreviewStage } from './studio/PreviewStage'
-import { RecordingBar } from './studio/RecordingBar'
+import { SettingsPanel } from './studio/SettingsPanel'
 import { SharePanel } from './studio/SharePanel'
-import { ShortcutHint } from './studio/ShortcutHint'
-import { SourcePanel } from './studio/SourcePanel'
-import {
-  isBusy,
-  isSharing,
-  type StudioController,
-} from './studio/studio-controller'
-import { Steps } from './studio/Steps'
+import { isSharing, type StudioController } from './studio/studio-controller'
+import { StatusBadges } from './studio/StatusBadges'
+import { Toast } from './studio/Toast'
 import { WindowPicker } from './studio/WindowPicker'
+
+const TABS = [
+  { id: 'areas', label: 'Areas', Icon: SquareDashed },
+  { id: 'share', label: 'Share', Icon: Cast },
+  { id: 'settings', label: 'Settings', Icon: SlidersHorizontal },
+] as const
+type Tab = (typeof TABS)[number]['id']
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement || target instanceof HTMLSelectElement
 
 export function App({ controller }: { controller: StudioController }) {
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
   )
+  const [appearance, setAppearance] = useAppearance()
+  const [tab, setTab] = useState<Tab>('areas')
   const dialog = useRef<HTMLDialogElement>(null)
   /** Null while the list is loading. */
-  const [windows, setWindows] = useState<string[] | null>(null)
+  const [windows, setWindows] = useState<WindowChoice[] | null>(null)
+  const [icon, setIcon] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onKeyDown = ({ key, target }: KeyboardEvent) => {
+      const { selected } = controller.getSnapshot()
+      if (key === 'Delete' && selected !== null && !isTyping(target))
+        void controller.removeMask(selected)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [controller])
 
   const pick = async () => {
     setWindows(null)
@@ -36,6 +68,18 @@ export function App({ controller }: { controller: StudioController }) {
     }
   }
 
+  const panels: Record<Tab, ReactNode> = {
+    areas: <MaskPanel controller={controller} state={state} />,
+    share: <SharePanel controller={controller} state={state} />,
+    settings: (
+      <SettingsPanel
+        controller={controller}
+        state={state}
+        appearance={appearance}
+        onAppearance={setAppearance}
+      />
+    ),
+  }
   return (
     <main>
       <header>
@@ -43,78 +87,68 @@ export function App({ controller }: { controller: StudioController }) {
           <ShieldCheck aria-hidden />
           VopiShield
         </div>
-        <small>ALPHA</small>
-        <span className="spacer" />
-        <span role="status">
-          {state.online
-            ? 'Native guard online'
-            : 'Guard offline · output disabled'}
+        <span
+          role="status"
+          className={state.online ? 'guard' : 'guard offline'}
+          title="Everything stays on this computer."
+        >
+          {state.online ? 'Protected' : 'Guard offline · output disabled'}
         </span>
-        <LockKeyhole aria-hidden />
-        Local only
-        <button
-          className="link"
-          disabled={isBusy(state)}
-          onClick={() => void controller.checkForUpdate()}
-        >
-          Check for updates
-        </button>
+        <StatusBadges state={state} />
       </header>
-      <section className="title">
-        <div>
-          <h1>Record a window</h1>
-          <Steps state={state} />
-        </div>
-        <button
-          id="shield"
-          className="danger"
-          onClick={() => controller.hide()}
-        >
-          <Shield aria-hidden /> Shield now{' '}
-          {state.shortcut && <kbd>Ctrl Shift F9</kbd>}
-        </button>
-      </section>
-      <div className="grid">
-        <article>
+      <div className="workspace">
+        <section>
           <PreviewStage
             controller={controller}
             state={state}
             onPick={() => void pick()}
           />
-          <RecordingBar controller={controller} state={state} />
-        </article>
-        <aside>
-          <SourcePanel
+          <Dock
             controller={controller}
             state={state}
+            icon={state.native ? icon : null}
             onPick={() => void pick()}
           />
-          <MaskPanel controller={controller} state={state} />
-          {(state.native || isSharing(state)) && (
-            <SharePanel controller={controller} state={state} />
-          )}
-          <ShortcutHint available={state.shortcut} />
+        </section>
+        <aside className="glass">
+          <div className="tabs" role="tablist">
+            {TABS.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                id={`tab-${id}`}
+                role="tab"
+                aria-selected={tab === id}
+                aria-controls={`panel-${id}`}
+                className={id === 'share' && isSharing(state) ? 'on' : ''}
+                onClick={() => setTab(id)}
+              >
+                <Icon aria-hidden />
+                {label}
+              </button>
+            ))}
+          </div>
+          {TABS.map(({ id }) => (
+            <div
+              key={id}
+              id={`panel-${id}`}
+              className="panel"
+              role="tabpanel"
+              aria-labelledby={`tab-${id}`}
+              hidden={tab !== id}
+            >
+              {panels[id]}
+            </div>
+          ))}
         </aside>
       </div>
-      <div className="notice">
-        <p role="status">{state.notice}</p>
-        {state.saved && state.phase === 'idle' && (
-          <>
-            <button onClick={() => void controller.revealRecording()}>
-              Show in folder
-            </button>
-            <button onClick={() => void controller.discardRecording()}>
-              Delete recording
-            </button>
-          </>
-        )}
-      </div>
+      <Toast controller={controller} state={state} />
       <WindowPicker
         ref={dialog}
         windows={windows}
-        onSelect={(index, name) => {
+        onSelect={(index, choice) => {
           dialog.current?.close()
-          void controller.loadWindow(index, name)
+          setIcon(choice.icon)
+          void controller.loadWindow(index, choice.name)
         }}
       />
     </main>

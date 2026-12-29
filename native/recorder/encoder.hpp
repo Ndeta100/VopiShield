@@ -48,31 +48,40 @@ public:
                                      : codec == L"vp8"
                                          ? L"-map 1:v -map 0:a -c:a libopus -b:a 128k "
                                          : L"-map 1:v -map 0:a -c:a aac -b:a 160k ";
+        const auto rate = [&](unsigned factor) {
+            return std::to_wstring(config.mbps * factor) + L"M ";
+        };
         std::wstring command =
             L"ffmpeg -nostdin -loglevel error " + sound +
             L"-f rawvideo -pixel_format bgra -video_size " + std::to_wstring(config.width) + L"x" +
             std::to_wstring(config.height) + L" -framerate " + std::to_wstring(config.fps) +
             L" -i pipe:0 " + streams + L"-b:v " + std::to_wstring(config.mbps) + L"M -g " +
-            std::to_wstring(config.fps * 2) + L" ";
+            std::to_wstring(config.fps * 2) + L" " +
+            // Without this, FFmpeg uses the colors of standard-definition TV.
+            L"-vf scale=out_color_matrix=bt709:out_range=tv -colorspace bt709 "
+            L"-color_primaries bt709 -color_trc bt709 -color_range tv ";
         if (codec == L"amf_gpu") {
             command = L"ffmpeg -nostdin -loglevel error " + sound + L"-fflags +genpts -framerate " +
                       std::to_wstring(config.fps) + L" -f h264 -i pipe:0 " + streams +
                       L"-c:v copy -movflags +frag_keyframe+empty_moov+default_base_moof "
                       L"-frag_duration 500000 -f mp4 pipe:1";
         } else if (codec == L"vp8") {
-            command += L"-c:v libvpx -deadline realtime -cpu-used 8 -threads 4 -lag-in-frames 0 "
-                       L"-pix_fmt yuv420p -cluster_time_limit 500 -f webm pipe:1";
+            command +=
+                L"-c:v libvpx -deadline realtime -cpu-used 8 -qmax 40 -threads 8 -lag-in-frames 0 "
+                L"-pix_fmt yuv420p -cluster_time_limit 500 -f webm pipe:1";
         } else {
             // Use identical arguments for the synthetic probe and the recording.
             if (codec == L"amf")
-                command += L"-c:v h264_amf -usage lowlatency -pix_fmt nv12 ";
+                command += L"-c:v h264_amf -usage lowlatency -quality quality -pix_fmt nv12 ";
             else if (codec == L"nvenc")
-                command += L"-c:v h264_nvenc -tune ll -pix_fmt nv12 ";
+                command += L"-c:v h264_nvenc -preset p4 -tune ll -rc vbr -maxrate " + rate(2) +
+                           L"-bufsize " + rate(2) + L"-pix_fmt nv12 ";
             else if (codec == L"qsv")
                 command += L"-c:v h264_qsv -async_depth 1 -pix_fmt nv12 ";
             else if (codec == L"x264")
-                command +=
-                    L"-c:v libx264 -preset veryfast -tune zerolatency -threads 4 -pix_fmt yuv420p ";
+                command += L"-c:v libx264 -preset veryfast -tune zerolatency -threads 8 -crf 18 "
+                           L"-maxrate " +
+                           rate(1) + L"-bufsize " + rate(2) + L"-pix_fmt yuv420p ";
             else
                 throw std::runtime_error("codec");
             command += L"-bf 0 -movflags +frag_keyframe+empty_moov+default_base_moof "

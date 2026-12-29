@@ -17,9 +17,13 @@ function setup() {
   let cover: (reason: CoverReason, session: number) => void = () => {}
   let lose = () => {}
   let end: (target: OutputTarget) => void = () => {}
-  const info: RecordingInfo = { encoder: 'Test', format: 'MP4' }
+  const info: RecordingInfo = {
+    encoder: 'Test',
+    format: 'MP4',
+    video: { width: 800, height: 600, fps: 60, mbps: 8 },
+  }
   const api = {
-    windows: vi.fn(() => Promise.resolve(['Notes'])),
+    windows: vi.fn(() => Promise.resolve([{ name: 'Notes', icon: null }])),
     select: vi.fn(() => Promise.resolve(true)),
     disconnect: vi.fn(() => Promise.resolve()),
     setMasks: vi.fn(() => Promise.resolve(true)),
@@ -32,6 +36,7 @@ function setup() {
     begin: vi.fn((): Promise<RecordingInfo | null> => Promise.resolve(info)),
     write: vi.fn(() => Promise.resolve()),
     finish: vi.fn(() => Promise.resolve(true)),
+    play: vi.fn(() => Promise.resolve(true)),
     reveal: vi.fn(() => Promise.resolve(true)),
     discard: vi.fn(() => Promise.resolve(true)),
     update: vi.fn(() => Promise.resolve({ status: 'current' as const })),
@@ -138,7 +143,11 @@ describe('recording a window', () => {
     await t.controller.loadWindow(0, 'Notes')
     t.api.begin.mockImplementationOnce(() => {
       t.controller.hide()
-      return Promise.resolve({ encoder: 'Test', format: 'MP4' })
+      return Promise.resolve({
+        encoder: 'Test',
+        format: 'MP4',
+        video: { width: 800, height: 600, fps: 60, mbps: 8 },
+      })
     })
     await t.controller.startRecording()
     expect(t.api.arm).not.toHaveBeenCalled()
@@ -364,7 +373,11 @@ describe('sharing', () => {
   test('covering during the camera setup cancels it', async () => {
     t.api.begin.mockImplementationOnce(() => {
       t.controller.hide()
-      return Promise.resolve({ encoder: 'Test', format: 'Shared' })
+      return Promise.resolve({
+        encoder: 'Test',
+        format: 'Shared',
+        video: { width: 800, height: 600, fps: 60, mbps: 8 },
+      })
     })
     await t.controller.startShare('camera')
     expect(t.api.arm).not.toHaveBeenCalled()
@@ -392,8 +405,8 @@ describe('sharing', () => {
 
   test('settings are locked', async () => {
     await t.controller.startShare('camera')
-    t.controller.updateSettings({ height: 1080 })
-    expect(t.state().settings.height).toBe(720)
+    t.controller.updateSettings({ resolution: '1080' })
+    expect(t.state().settings.resolution).toBe('original')
   })
 
   test('a new window stays covered until it is approved', async () => {

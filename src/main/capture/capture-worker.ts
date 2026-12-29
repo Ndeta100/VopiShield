@@ -37,7 +37,8 @@ function decode(packet: Buffer) {
   }
 }
 
-let outputHeight = 720
+/** Width and height packed into one number, as the addon expects. */
+let outputSize = 0
 let transferring = false
 let previewPaused = false
 // Static windows can legitimately produce no frames. Report successful polls
@@ -77,9 +78,10 @@ port.on('message', (message: ToWorker) => {
       break
     case 'output': {
       const { ticket } = message
-      if (message.height !== outputHeight) {
-        capture(Command.resize, message.height)
-        outputHeight = message.height
+      const size = message.size.width * 0x10000 + message.size.height
+      if (size !== outputSize) {
+        capture(Command.resize, size)
+        outputSize = size
       }
       const texture = decode(capture(Command.output, message.revision))
       if (!texture)

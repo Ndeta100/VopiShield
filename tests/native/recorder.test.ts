@@ -7,9 +7,9 @@ import { createInterface } from 'node:readline'
 import { expect, onTestFinished, test } from 'vitest'
 import { createProbe, type Codec } from '../../src/main/recording/encoding'
 import { launchRecorder } from '../../src/main/recording/native-recorder'
-import { DEFAULT_VIDEO_SETTINGS } from '../../src/shared/schemas'
 import { built, ffmpeg, windows } from './binaries'
 
+const video = { width: 1280, height: 720, fps: 30, mbps: 4 }
 const binary = built('VopiRecorder.exe')
 
 function temporaryDirectory() {
@@ -20,7 +20,7 @@ function temporaryDirectory() {
 
 const directAmd =
   windows &&
-  (await createProbe(binary, ffmpeg, DEFAULT_VIDEO_SETTINGS)('amf_gpu'))
+  (await createProbe(binary, ffmpeg, () => video)('amf_gpu'))
 const formats: [extension: string, codec: Codec][] = [
   ['webm', 'vp8'],
   ['mp4', 'x264'],
@@ -70,7 +70,7 @@ test('a missing recorder binary settles instead of hanging', async () => {
     ffmpeg,
     destination: 'unused.mp4',
     codec: 'x264',
-    settings: DEFAULT_VIDEO_SETTINGS,
+    video,
     requestFrame: () => Promise.resolve(null),
     onFault: () => {},
     onEnded: () => {},
@@ -82,7 +82,7 @@ test('a missing recorder binary settles instead of hanging', async () => {
 test.runIf(windows)(
   'live output starts covered, covers a stalled controller and exits',
   async () => {
-    const child = spawn(binary, ['-', '-', 'live', '720', '30', '4'])
+    const child = spawn(binary, ['-', '-', 'live', '1280x720', '30', '4'])
     onTestFinished(() => void child.kill())
     const lines: string[] = []
     const finished = once(child, 'close')
