@@ -13,7 +13,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # Strict warnings and static runtimes shared by every first-party target.
 add_library(vopi_options INTERFACE)
-target_compile_definitions(vopi_options INTERFACE _WIN32_WINNT=0x0A00)
+target_compile_definitions(vopi_options INTERFACE _WIN32_WINNT=0x0A00 NOMINMAX)
 target_include_directories(vopi_options INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/common")
 if(MSVC)
   target_compile_options(vopi_options INTERFACE /W4 /permissive- /EHsc /guard:cf)
