@@ -21,9 +21,11 @@ Finds email addresses, card numbers, passwords, keys and chosen words in the cap
 
 A line that looks like text but cannot be read is covered, if its background has one exact shade and it has empty space above and below. Video and photos never have that, and neither do the edges of buttons. While a page scrolls, new lines stay covered until they look the same in two pictures, because a line that is cut off by an edge cannot be judged.
 
+A label such as "Password" says what the line on its right or below it is. That line is then hidden, and it stays hidden when the label scrolls away. When an address seems to have a letter in place of its `@`, the line is read again at other sizes, and covered if no attempt settles it.
+
 ## Limits
 
-- No detection finds everything. Small code fonts are the weakest: the reader can merge `@` with its neighbors.
+- No detection finds everything. [How well it works](../../docs/detection.md) is measured on generated pages. Small code fonts are the weakest.
 - Text on photos and in moving video is read when there is time, and shown until then.
 - A cut off line can stay visible inside a scrolling part of a page, when the page stops there.
 - Private text appears while it is typed, until it is recognizable.

@@ -25,6 +25,8 @@ class Detector {
     static constexpr auto patience = std::chrono::milliseconds(110);
     // A page that did not move for this long has stopped.
     static constexpr auto settle = std::chrono::milliseconds(60);
+    // A picture that did not change for this long is not a video.
+    static constexpr auto still = std::chrono::milliseconds(150);
     // How long a find in moving pictures stays hidden.
     static constexpr auto linger = std::chrono::milliseconds(700);
     static constexpr std::size_t remembered = 6000, pictureJobs = 24;
@@ -37,6 +39,8 @@ public:
         std::vector<Box> boxes;
         // Texts that are hidden, also those that could not be read.
         int hidden{};
+        // Every line was read. Nothing about this frame will change.
+        bool complete{};
     };
 
 private:
@@ -66,6 +70,12 @@ private:
     };
     struct Entry {
         std::vector<Span> spans;
+        // What the line can be in a form.
+        struct Role {
+            bool label{}, value{}, silent{}, mixed{}, words{};
+        } role;
+        // Once seen next to a label. It stays hidden when the label scrolls away.
+        bool named{};
         std::list<Key>::iterator age;
     };
     struct Sticky {
@@ -113,13 +123,13 @@ private:
         return {a ^ (b * prime), w, box.height()};
     }
 
-    void remember(const Key &key, std::vector<Span> spans) {
+    void remember(const Key &key, std::vector<Span> spans, Entry::Role role) {
         if (const auto known = cache.find(key); known != cache.end()) {
             known->second.spans = std::move(spans);
             return;
         }
         ages.push_front(key);
-        cache.emplace(key, Entry{std::move(spans), ages.begin()});
+        cache.emplace(key, Entry{std::move(spans), role, false, ages.begin()});
         while (cache.size() > remembered) {
             cache.erase(ages.back());
             ages.pop_back();
@@ -143,12 +153,16 @@ private:
                 const auto rules = matcher;
                 lock.unlock();
                 std::vector<Span> spans;
+                Entry::Role role;
                 const int w = job.box.width(), h = job.box.height();
                 try {
                     if (!analyzer)
                         analyzer = std::make_unique<Analyzer>();
-                    spans =
-                        analyzer->analyze({job.pixels.data(), w, h, w}, {0, 0, w, h}, *rules).spans;
+                    auto result =
+                        analyzer->analyze({job.pixels.data(), w, h, w}, {0, 0, w, h}, *rules);
+                    spans = std::move(result.spans);
+                    role = {result.label, result.value, result.silent, result.mixed,
+                            !result.words.empty()};
                 } catch (...) {
                     // Hide what cannot be read, and start again with a new reader.
                     analyzer.reset();
@@ -164,7 +178,7 @@ private:
                                 {{job.box.left + int(span.left) - 8, job.box.top - 6,
                                   job.box.left + int(span.right) + 9, job.box.bottom + 6},
                                  Clock::now() + linger});
-                    remember(job.key, std::move(spans));
+                    remember(job.key, std::move(spans), role);
                     progress = true;
                     frames.notify_one();
                 }
@@ -191,6 +205,52 @@ private:
     static bool isStrip(const Gray &image, const Box &box) {
         const bool cut = box.top <= 2 || box.bottom >= image.height - 3;
         return cut && box.height() <= 14 && countStrokes(image, box, 0, box.width()) >= 4;
+    }
+    // Forms put the name of a field above it or on its left.
+    static bool names(const Box &label, const Box &value) {
+        const int height = std::max(label.height(), value.height());
+        const int below = value.top - label.bottom, beside = value.left - label.right;
+        const int same = std::min(label.bottom, value.bottom) - std::max(label.top, value.top);
+        if (same * 2 >= std::min(label.height(), value.height()))
+            return beside >= 0 && beside <= height * 20;
+        return below > -height / 3 && below <= height * 3 / 2 &&
+               std::abs(value.left - label.left) <= height * 3 / 2;
+    }
+    // The nearest line that a label can mean, on its right or below it.
+    void nameValues(const std::vector<Line> &lines) {
+        for (const Line &line : lines) {
+            const auto label = cache.find(line.key);
+            if (label == cache.end() || (!label->second.role.label && !label->second.role.silent))
+                continue;
+            const Line *right = nullptr, *under = nullptr;
+            for (const Line &other : lines) {
+                if (&other == &line || !names(line.box, other.box))
+                    continue;
+                // The corner of a field is not what the label means.
+                const auto read = cache.find(other.key);
+                if (read != cache.end() && !read->second.role.value &&
+                    (!read->second.role.words || other.box.width() <= 24))
+                    continue;
+                const bool beside = other.box.left >= line.box.right;
+                const Line *&nearest = beside ? right : under;
+                if (!nearest || (beside ? other.box.left < nearest->box.left
+                                        : other.box.top < nearest->box.top))
+                    nearest = &other;
+            }
+            for (const Line *found : {right, under})
+                if (found)
+                    if (const auto entry = cache.find(found->key);
+                        entry != cache.end() && entry->second.role.value &&
+                        (label->second.role.label || (found == under && entry->second.role.mixed)))
+                        entry->second.named = true;
+        }
+    }
+    // Its label was not read yet.
+    bool mayBeNamed(const std::vector<Line> &lines, const Line &value) const {
+        return std::any_of(lines.begin(), lines.end(), [&](const Line &line) {
+            return &line != &value && line.plain && !cache.contains(line.key) &&
+                   names(line.box, value.box);
+        });
     }
     static bool touches(const Box &a, const Box &b) {
         return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -233,7 +293,7 @@ private:
         std::uint64_t frame = 0;
         std::uint32_t seen = 0;
         auto started = Clock::now();
-        bool pending = false, waiting = false, moving = false;
+        bool pending = false, waiting = false, moving = false, unfinished = false;
         std::unique_lock lock(mutex);
         while (!stopping) {
             const auto wake = [&] {
@@ -243,8 +303,8 @@ private:
                 frames.wait_until(lock, started + settle, wake);
             else if (waiting)
                 frames.wait_until(lock, started + patience, wake);
-            else if (!sticky.empty())
-                frames.wait_for(lock, linger, wake);
+            else if (!sticky.empty() || unfinished)
+                frames.wait_for(lock, unfinished ? still : linger, wake);
             else
                 frames.wait(lock, wake);
             if (stopping)
@@ -288,6 +348,10 @@ private:
                 started = Clock::now();
                 request({pixels.data(), width, height, width}, lines);
             }
+            // Lines in pictures are read a few at a time. The rest has its turn
+            // once the picture stands still.
+            if (queue.empty() && reading.empty() && Clock::now() - started > still)
+                request({pixels.data(), width, height, width}, lines);
             const auto now = Clock::now();
             if (moving && now >= started + settle && !waiting) {
                 // The page stopped. What is cut off now stays that way.
@@ -298,6 +362,7 @@ private:
             Found found;
             found.frame = frame;
             secrets.clear();
+            nameValues(lines);
             for (const Line &line : lines) {
                 if (line.strip || (line.fresh && line.plain && moving))
                     found.boxes.push_back(line.box);
@@ -315,6 +380,13 @@ private:
                     continue;
                 }
                 ages.splice(ages.begin(), ages, known->second.age);
+                if (known->second.named) {
+                    ++found.hidden;
+                    secrets.push_back(line.box);
+                    continue;
+                }
+                if (known->second.role.value && line.plain && mayBeNamed(lines, line))
+                    found.boxes.push_back(line.box);
                 for (const Span &span : known->second.spans) {
                     const Box box{line.box.left + int(span.left), line.box.top,
                                   line.box.left + int(span.right) + 1, line.box.bottom};
@@ -332,16 +404,17 @@ private:
                 found.boxes.push_back(item.box);
             if (missing && waiting && now < started + patience)
                 continue;
+            const bool unknown = std::any_of(lines.begin(), lines.end(),
+                                             [&](const Line &l) { return !cache.contains(l.key); });
             if (pending || waiting || lingering) {
+                found.complete = !unknown && !moving && sticky.empty();
                 for (Box &box : found.boxes)
                     box = {std::clamp(box.left, 0, width), std::clamp(box.top, 0, height),
                            std::clamp(box.right, 0, width), std::clamp(box.bottom, 0, height)};
                 result = std::move(found);
             }
             waiting = false;
-            pending = missing > 0 || std::any_of(lines.begin(), lines.end(), [&](const Line &l) {
-                          return !cache.contains(l.key);
-                      });
+            pending = unfinished = unknown;
         }
     }
 

@@ -87,6 +87,39 @@ int main() {
     CHECK(quiet(L"npm run build -- --watch=false"));
     CHECK(quiet(L"const total = items.reduce((a, b) => a + b, 0)"));
 
+    // Numbers that are as long as an old card, and names from programs.
+    CHECK(finds(L"4222222222222", Kind::card));
+    for (const wchar_t *text :
+         {L"1705786304569", L"9789519978110", L"+44 20 1459 9347",
+          L"createWindowCaptureSession(id, 128)", L"MAX_RETRY_COUNT_PER_USER", L"No. 86755374"})
+        CHECK(quiet(text));
+    // The word in front of a card is not a part of it, even if it could be digits.
+    for (const wchar_t *text : {L"dog 3746 411763 39959", L"is 5577 1902 8891 8924"}) {
+        const auto spans = matcher.match(line(text), 20);
+        CHECK(spans.size() == 1 && spans[0].left > line(text)[0].right);
+    }
+    // One group of a card was not read.
+    CHECK(finds(L"5177 9255     6464", Kind::card));
+
+    // The @ was read as a letter.
+    const auto doubts = [](const wchar_t *text) { return matcher.doubts(line(text), 20).size(); };
+    CHECK(doubts(L"user oliver.chenecontoso.de signed in") == 1);
+    CHECK(doubts(L"user marta20Qnorthwind.co.uk signed in") == 1);
+    CHECK(doubts(L"oliver.\tchenecontoso.de") == 1);
+    for (const wchar_t *text : {L"docs.example.com", L"github.com", L"www.contoso.com",
+                                L"example.co.uk", L"photo.jpg", L"Version 4.12.0"})
+        CHECK(doubts(text) == 0);
+
+    // Fields of a form.
+    for (const wchar_t *text : {L"Password", L"Your password", L"API token", L"Seret"})
+        CHECK(matcher.labels(line(text)));
+    for (const wchar_t *text : {L"Company", L"Forgot your password?", L"Your password was changed"})
+        CHECK(!matcher.labels(line(text)));
+    for (const wchar_t *text : {L"travel8430", L"garden_result", L"sunshine"})
+        CHECK(matcher.value(line(text)));
+    for (const wchar_t *text : {L"Change", L"Show", L"Yuki Aziz Patel"})
+        CHECK(!matcher.value(line(text)));
+
     CHECK(finds(L"Assigned to Kowalski", Kind::word));
     CHECK(finds(L"Assigned to KowaIsk1", Kind::word));
     CHECK(finds(L"Re: project falcon", Kind::word));

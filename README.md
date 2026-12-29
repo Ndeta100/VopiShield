@@ -36,7 +36,7 @@ Choose a window, hide what you need to, then open the **Share** tab. Everything 
 
 VopiShield reads the window on this computer and covers private text before a picture reaches a recording, the camera or the live window. The covers follow the text while you scroll. Your screen is never saved or sent anywhere. Turn each kind on or off in the **Privacy** tab, also while recording.
 
-No detection finds everything. In our tests with generated pages it hid more than 99% of the private texts. Watch the preview, and draw an area over anything that must never show. Text on photos, in moving video, and text that is still being typed can be visible. Checking adds a few hundredths of a second of delay. [How it works](native/detect/README.md)
+No detection finds everything. On [320 generated pages](docs/detection.md) it hid 98.9% of 2,460 private texts, and fewer should be expected in real apps. A password is only found when a label such as "Password" stands next to it or above it. Watch the preview, and draw an area over anything that must never show. Text on photos, in moving video, and text that is still being typed can be visible. Checking adds a few hundredths of a second of delay. [How it works](native/detect/README.md)
 
 **Hide tabs** appears when you choose a browser. Only the page stays visible. While VopiShield cannot find the page, for example in the first moment, everything is covered. Edge and Firefox tell VopiShield where the page is through Windows accessibility, which can make very large pages a little slower.
 

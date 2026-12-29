@@ -161,9 +161,20 @@ class LineReader {
         const int background =
             static_cast<int>(std::max_element(histogram, histogram + 256) - histogram);
         const bool invert = background < 128;
-        const auto shade = [&](int value) {
-            return static_cast<std::uint8_t>(invert ? 255 - value : value);
-        };
+        // Faint text reads as well as any other once it is made dark. Look on
+        // the side that has most of the ink, and leave out single odd pixels.
+        int darkest = invert ? 255 : 0;
+        const int odd = std::max(2, box.width() * box.height() / 200);
+        for (int seen = 0; darkest != background; darkest += invert ? -1 : 1)
+            if ((seen += histogram[darkest]) >= odd)
+                break;
+        const int strength = std::max(24, std::abs(darkest - background));
+        std::uint8_t shades[256];
+        for (int i = 0; i < 256; ++i) {
+            const int away = invert ? i - background : background - i;
+            shades[i] = static_cast<std::uint8_t>(std::clamp(235 - away * 215 / strength, 0, 255));
+        }
+        const auto shade = [&](int value) { return shades[value]; };
         page.assign(std::size_t(width) * height, shade(background));
         for (int y = 0; y < h; ++y) {
             const int sy = std::max(0, (2 * y + 1) * 128 / scale - 128);

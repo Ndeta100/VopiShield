@@ -21,7 +21,7 @@ struct Box {
 
 class LineFinder {
     // Letters have vertical strokes. Eight columns share one cell.
-    static constexpr int cell = 8, contrast = 22;
+    static constexpr int cell = 8, contrast = 14;
     static constexpr int tallest = 72;
     std::vector<std::uint8_t> ink;
     std::vector<int> parent, label;
@@ -45,9 +45,23 @@ class LineFinder {
                 int strongest = 0;
                 for (int x = from; x < to; ++x)
                     strongest = std::max(strongest, std::abs(pixel[x] - pixel[x - 1]));
-                out[c] = strongest >= contrast;
+                out[c] = static_cast<std::uint8_t>(strongest >= contrast ? strongest : 0);
             }
         }
+        // The sides of input fields and chat bubbles are faint and perfectly even.
+        for (int c = 0; c < columns; ++c)
+            for (int y = 0; y < rows;) {
+                const int first = ink[std::size_t(y) * columns + c];
+                int end = y + 1;
+                while (end < rows && std::abs(ink[std::size_t(end) * columns + c] - first) <= 1)
+                    ++end;
+                if (first && first < 40 && end - y >= 14)
+                    for (int i = y; i < end; ++i)
+                        ink[std::size_t(i) * columns + c] = 0;
+                y = end;
+            }
+        for (auto &value : ink)
+            value = value != 0;
         // Frames and scroll bars are long vertical strokes, not letters.
         for (int c = 0; c < columns; ++c)
             for (int y = 0; y < rows;) {

@@ -9,7 +9,7 @@ namespace {
 constexpr int width = 640, height = 200;
 
 // Draws a line of real text with Windows itself.
-std::vector<std::uint8_t> page(const wchar_t *text, int top) {
+std::vector<std::uint8_t> page(const wchar_t *text, int top, const wchar_t *below = L"") {
     BITMAPINFO info{};
     info.bmiHeader = {sizeof info.bmiHeader, width, -height, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
     void *bits{};
@@ -22,6 +22,7 @@ std::vector<std::uint8_t> page(const wchar_t *text, int top) {
     const RECT all{0, 0, width, height};
     FillRect(canvas, &all, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
     TextOutW(canvas, 40, top, text, static_cast<int>(wcslen(text)));
+    TextOutW(canvas, 44, top + 34, below, static_cast<int>(wcslen(below)));
     GdiFlush();
     std::vector<std::uint8_t> gray(width * height);
     for (std::size_t i = 0; i < gray.size(); ++i)
@@ -85,6 +86,23 @@ int main() {
         const auto harmless = page(L"The quick brown fox jumps", 60);
         detector.submit(3, harmless.data(), width);
         CHECK(hidden(detector, 3) == 0);
+        // A password has no shape of its own. The name of its field gives it away.
+        const auto form = page(L"Your password", 60, L"travel8430");
+        detector.submit(6, form.data(), width);
+        CHECK(hidden(detector, 6) == 1);
+        const auto other = page(L"Your city", 60, L"travel8430");
+        detector.submit(7, other.data(), width);
+        // The same text stays hidden once it was seen as a password.
+        CHECK(hidden(detector, 7) == 1);
+        const auto city = page(L"Your city", 60, L"travel8431");
+        detector.submit(8, city.data(), width);
+        CHECK(hidden(detector, 8) == 0);
+        // Faint text is still text.
+        auto faint = page(L"Contact maria@example.com today", 60);
+        for (auto &pixel : faint)
+            pixel = static_cast<std::uint8_t>(255 - (255 - pixel) / 5);
+        detector.submit(9, faint.data(), width);
+        CHECK(hidden(detector, 9) == 1);
         // Noise like that of a video: letter-like shapes on uneven shades.
         auto video = page(L"", 0);
         std::uint32_t seed = 7;
@@ -95,8 +113,8 @@ int main() {
                 video[std::size_t(y) * width + x] =
                     static_cast<std::uint8_t>((x / 7 + y / 9) % 3 ? 200 + noise : 60 + noise);
             }
-        detector.submit(5, video.data(), width);
-        CHECK(hidden(detector, 5) == 0);
+        detector.submit(10, video.data(), width);
+        CHECK(hidden(detector, 10) == 0);
     } catch (HRESULT error) {
         CHECK(error == Detector::unavailable);
         std::puts("detector skipped: no readable language");

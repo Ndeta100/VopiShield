@@ -9,6 +9,7 @@
 - [ ] Test standalone distribution and upgrade experience.
 - [x] Add a virtual camera for meeting software.
 - [x] Find and hide private text automatically, also while scrolling.
+- [x] Measure how well private text is found, and publish the [score](detection.md).
 - [x] Hide the tabs, address bar and bookmarks of a browser with one click.
 - [x] Choose the color of hidden parts, or a frosted look.
 - [x] Add an assistant that uses the user's own ChatGPT or Claude plan and can only add protection.
