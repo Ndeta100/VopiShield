@@ -9,7 +9,7 @@ Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture mo
 1. **Choose a window.** Only that window is recorded, never the rest of your screen.
 2. **Private text is hidden for you**: email addresses, card numbers, passwords and keys. Add names or other words under **Hide automatically**.
 3. **Recording a browser?** Click **Hide tabs** to keep its tabs, address bar, bookmarks and side panels out of the video. Tested with Chrome, Edge and Firefox.
-4. **Drag over anything else you want to hide.** It is covered in the video. **Hide an area** does the same with one click. You can add, move or remove areas while recording too.
+4. **Drag over anything else you want to hide.** It is covered in the video. **Hide area** does the same with one click. You can add, move or remove areas while recording too.
 5. **Record**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
 
 If the window is closed, minimized or resized, the recording stops and is saved at that point. **Shield now**, or **Ctrl + Shift + F9**, blacks out the whole picture until you choose **Review window** and **Resume output**. After a short stall of the computer the picture goes dark and continues by itself.
@@ -33,13 +33,23 @@ Choose a window, hide what you need to, then open the **Share** tab. Everything 
 
 ## Hide automatically
 
-VopiShield reads the window on this computer and covers private text before a picture reaches a recording, the camera or the live window. The covers follow the text while you scroll. Nothing is saved or sent anywhere. Turn each kind on or off in the **Areas** tab, also while recording.
+VopiShield reads the window on this computer and covers private text before a picture reaches a recording, the camera or the live window. The covers follow the text while you scroll. Your screen is never saved or sent anywhere. Turn each kind on or off in the **Privacy** tab, also while recording.
 
 No detection finds everything. In our tests with generated pages it hid more than 99% of the private texts. Watch the preview, and draw an area over anything that must never show. Text on photos, in moving video, and text that is still being typed can be visible. Checking adds a few hundredths of a second of delay. [How it works](native/detect/README.md)
 
 **Hide tabs** appears when you choose a browser. Only the page stays visible. While VopiShield cannot find the page, for example in the first moment, everything is covered. Edge and Firefox tell VopiShield where the page is through Windows accessibility, which can make very large pages a little slower.
 
 **Look of hidden parts** sets the color of every cover, or a frosted look. Frosted glass is made from the colors around a cover. The hidden text itself is not in the video, so it cannot be recovered the way some blurs can.
+
+## Assistant
+
+Say what you want in your own words, such as “hide my name, John Smith”. The **Assistant** tab uses the AI plan you already have. It is optional, and off until you connect it.
+
+- **ChatGPT.** Choose **Continue with ChatGPT** and sign in in your browser. This needs ChatGPT Plus or Pro and uses your plan. OpenAI [allows this for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source).
+- **Claude.** Choose **Add to Claude**. Your own Claude app then controls VopiShield, on the plan you have there. Anthropic [does not let other apps sign in with a Claude plan](https://code.claude.com/docs/en/legal-and-compliance), so VopiShield never asks you to.
+- **Command-line AI apps.** Turn on **Other AI apps**, then register the server that comes with VopiShield, for example `claude mcp add vopishield -- node "<install folder>\resources\assistant-server.mjs"`. In a development build it is `dist/mcp/server.mjs`.
+
+The assistant can hide more, change how covers and the video look, start and stop a recording, and turn on the shield. It cannot show anything again, lift the shield or turn sound on. The AI service receives what you type and the VopiShield settings. It never receives your screen, videos, window titles or the words that are already hidden.
 
 ## Masks and sound
 
@@ -76,11 +86,11 @@ Other apps receive the same output through the [camera](native/camera/README.md)
 
 ## Native guard
 
-Check for **Native guard online** in the header. Each masked snapshot needs a fresh approval from the [C++ Windows helper](native/guard/README.md). Window invalidation, a guard timeout or the emergency shortcut revokes approval. Review before resuming. If the helper exits, stop the recording and restart VopiShield. There is no unguarded recording fallback.
+Check for **Protected** in the header. Each masked snapshot needs a fresh approval from the [C++ Windows helper](native/guard/README.md). Window invalidation, a guard timeout or the emergency shortcut revokes approval. Review before resuming. If the helper exits, stop the recording and restart VopiShield. There is no unguarded recording fallback.
 
 ## Implementation and plans
 
-Electron hosts a [React dashboard](src/renderer/App.tsx) and capture worker. The [native recorder](native/recorder/README.md) schedules window frames and passes them to a local FFmpeg process. Only the demo uses MediaRecorder. No account is required.
+Electron hosts a [React dashboard](src/renderer/App.tsx) and capture worker. The [native recorder](native/recorder/README.md) schedules window frames and passes them to a local FFmpeg process. Only the demo uses MediaRecorder. No account is required, except for the optional assistant.
 
 ```
 src/main        Electron main: approval rules, capture, recording, IPC

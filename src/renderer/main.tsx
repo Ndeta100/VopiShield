@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { StudioController } from './studio/studio-controller'
+import '@fontsource-variable/inter/opsz.css'
 import './styles.css'
 
 const controller = new StudioController(window.shield, {

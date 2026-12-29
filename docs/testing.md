@@ -23,7 +23,7 @@ Run at 1080p30 and 1080p60 on available AMD, Intel and NVIDIA hardware. Report u
 
 ## Single parts
 
-`npm run smoke` runs the main checks. Name parts to run them alone, for example `VOPI_ONLY=detail,masks`. The parts `firefox`, `chrome` and `edge` only run by name. They open the real browser with an empty profile, make everything but the page red, change toolbars, tabs and side panels during a recording, and count red pixels in every saved frame. `frosted` and `styles` check the look of covers, and `hang` freezes the dashboard during a recording.
+`npm run smoke` runs the main checks. Name parts to run them alone, for example `VOPI_ONLY=detail,masks`. The parts `firefox`, `chrome` and `edge` run when the browser is installed. They open the real browser with an empty profile, make everything but the page red, change toolbars, tabs and side panels during a recording, and count red pixels in every saved frame. `frosted` and `styles` check the look of covers, and `hang` freezes the dashboard during a recording. `assistant` signs in to a local stand-in for OpenAI, checks that tool calls work and that lowering protection is refused, and starts the extension for other AI apps.
 
 ## Result template
 

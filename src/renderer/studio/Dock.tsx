@@ -41,7 +41,10 @@ export function Dock({ controller, state, icon, onPick }: Props) {
           onClick={onPick}
         >
           {icon ? <img src={icon} alt="" /> : <AppWindow aria-hidden />}
-          <span>{sourceName || 'Select a window'}</span>
+          <span>
+            <em>{sourceName ? 'Your video shows' : 'Start here'}</em>
+            {sourceName || 'Choose a window'}
+          </span>
           <ChevronDown aria-hidden />
         </button>
         {sourceName && !locked && (
@@ -58,42 +61,46 @@ export function Dock({ controller, state, icon, onPick }: Props) {
       <div className="dock-main">
         <button
           id="mask"
-          className="tool"
+          className="action"
           disabled={!canEditMasks(state) || masks.length >= MAX_MASKS}
           onClick={() => void controller.addMask()}
         >
-          <SquareDashed aria-hidden />
-          Hide an area
+          <i>
+            <SquareDashed aria-hidden />
+          </i>
+          Hide area
         </button>
         {browser && (
           <button
             id="tabs"
-            className="tool"
+            className="action"
             aria-pressed={tabsHidden}
             title="Hides the tabs, address, bookmarks and side panels."
             onClick={() => controller.updateHiding({ browser: !tabsHidden })}
           >
-            <PanelTop aria-hidden />
+            <i>
+              <PanelTop aria-hidden />
+            </i>
             {tabsHidden ? 'Tabs hidden' : 'Hide tabs'}
           </button>
         )}
         <RecordButton controller={controller} state={state} />
         <button
           id="video-audio"
-          className="tool"
+          className="action"
           aria-pressed={audio}
           title="Records the sound of this app. Never your microphone."
           disabled={!native || isBusy(state)}
           onClick={() => controller.updateSettings({ audio: !audio })}
         >
-          {audio ? <Volume2 aria-hidden /> : <VolumeX aria-hidden />}
+          <i>{audio ? <Volume2 aria-hidden /> : <VolumeX aria-hidden />}</i>
           {audio ? 'Sound on' : 'Sound off'}
         </button>
       </div>
       <div className="dock-side end">
         <button
           id="shield"
-          className="shield"
+          className="action shield"
           title={
             state.shortcut
               ? 'Blacks out the video. Ctrl + Shift + F9 works everywhere.'
@@ -101,7 +108,9 @@ export function Dock({ controller, state, icon, onPick }: Props) {
           }
           onClick={() => controller.hide()}
         >
-          <Shield aria-hidden />
+          <i>
+            <Shield aria-hidden />
+          </i>
           Shield now
         </button>
       </div>
@@ -112,7 +121,7 @@ export function Dock({ controller, state, icon, onPick }: Props) {
 const LABELS = {
   idle: 'Record',
   starting: 'Please wait…',
-  warming: 'Stop startup',
+  warming: 'Cancel',
   recording: 'Stop recording',
   saving: 'Saving…',
 }
@@ -127,7 +136,7 @@ function RecordButton({
   return (
     <button
       id="record"
-      className={running ? 'record running' : 'record'}
+      className={running ? 'action record running' : 'action record'}
       disabled={phase === 'idle' ? !ready : !running}
       onClick={() =>
         void (running

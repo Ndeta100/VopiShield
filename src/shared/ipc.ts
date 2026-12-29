@@ -1,3 +1,4 @@
+import type { AssistantAction, AssistantState, ToolCall } from './assistant'
 import type {
   CoverStyle,
   Hiding,
@@ -81,6 +82,10 @@ export interface IpcRequests {
   /** Moves it to the recycle bin. */
   discard: { args: []; result: boolean }
   update: { args: []; result: UpdateResult }
+  assistant: { args: []; result: AssistantState }
+  act: { args: [action: AssistantAction]; result: void }
+  /** What a tool call of the assistant did, in words. */
+  done: { args: [id: number, text: string]; result: void }
 }
 export type IpcChannel = keyof IpcRequests
 
@@ -92,6 +97,9 @@ export interface IpcEvents {
   hidden: [count: number | null]
   page: [state: PageState]
   ping: []
+  assistant: [state: AssistantState]
+  /** The assistant wants to use a tool. Answered with done. */
+  tool: [id: number, call: ToolCall]
   /** An output stopped by itself, or its window was closed. */
   ended: [target: OutputTarget]
 }
@@ -123,6 +131,11 @@ export interface ShieldApi {
   reveal(): Promise<boolean>
   discard(): Promise<boolean>
   update(): Promise<UpdateResult>
+  assistant(): Promise<AssistantState>
+  act(action: AssistantAction): Promise<void>
+  done(id: number, text: string): Promise<void>
+  onAssistant(listener: (state: AssistantState) => void): () => void
+  onTool(listener: (id: number, call: ToolCall) => void): () => void
   onLoss(listener: () => void): () => void
   onEnded(listener: (target: OutputTarget) => void): () => void
   onHidden(listener: (count: number | null) => void): () => void

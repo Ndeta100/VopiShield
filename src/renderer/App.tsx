@@ -1,9 +1,4 @@
-import {
-  Cast,
-  ShieldCheck,
-  SlidersHorizontal,
-  SquareDashed,
-} from 'lucide-react'
+import { ShieldCheck } from 'lucide-react'
 import {
   useEffect,
   useRef,
@@ -11,8 +6,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
+import { INITIAL_ASSISTANT } from '../shared/assistant'
 import type { WindowChoice } from '../shared/ipc'
 import { useAppearance } from './lib/appearance'
+import { runTool } from './studio/assistant-tools'
+import { AssistantPanel } from './studio/AssistantPanel'
 import { CoverPanel } from './studio/CoverPanel'
 import { Dock } from './studio/Dock'
 import { HidingPanel } from './studio/HidingPanel'
@@ -26,14 +24,17 @@ import { Toast } from './studio/Toast'
 import { WindowPicker } from './studio/WindowPicker'
 
 const TABS = [
-  { id: 'areas', label: 'Areas', Icon: SquareDashed },
-  { id: 'share', label: 'Share', Icon: Cast },
-  { id: 'settings', label: 'Settings', Icon: SlidersHorizontal },
+  { id: 'areas', label: 'Privacy' },
+  { id: 'share', label: 'Share' },
+  { id: 'assistant', label: 'Assistant' },
+  { id: 'settings', label: 'Settings' },
 ] as const
 type Tab = (typeof TABS)[number]['id']
 
 const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLInputElement || target instanceof HTMLSelectElement
+  target instanceof HTMLInputElement ||
+  target instanceof HTMLTextAreaElement ||
+  target instanceof HTMLSelectElement
 
 export function App({ controller }: { controller: StudioController }) {
   const state = useSyncExternalStore(
@@ -45,6 +46,7 @@ export function App({ controller }: { controller: StudioController }) {
   const dialog = useRef<HTMLDialogElement>(null)
   /** Null while the list is loading. */
   const [windows, setWindows] = useState<WindowChoice[] | null>(null)
+  const [assistant, setAssistant] = useState(INITIAL_ASSISTANT)
   const [icon, setIcon] = useState<string | null>(null)
 
   useEffect(() => {
@@ -55,6 +57,22 @@ export function App({ controller }: { controller: StudioController }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
+  }, [controller])
+
+  useEffect(() => {
+    const { shield } = window
+    void shield.assistant().then(setAssistant)
+    const offAssistant = shield.onAssistant(setAssistant)
+    const offTool = shield.onTool((id, call) => {
+      runTool(controller, call).then(
+        (text) => shield.done(id, text),
+        () => shield.done(id, 'Not done: something went wrong.'),
+      )
+    })
+    return () => {
+      offAssistant()
+      offTool()
+    }
   }, [controller])
 
   const pick = async () => {
@@ -79,6 +97,12 @@ export function App({ controller }: { controller: StudioController }) {
       </>
     ),
     share: <SharePanel controller={controller} state={state} />,
+    assistant: (
+      <AssistantPanel
+        state={assistant}
+        act={(action) => void window.shield.act(action)}
+      />
+    ),
     settings: (
       <SettingsPanel
         controller={controller}
@@ -98,7 +122,7 @@ export function App({ controller }: { controller: StudioController }) {
         <span
           role="status"
           className={state.online ? 'guard' : 'guard offline'}
-          title="Everything stays on this computer."
+          title="Your screen and your videos stay on this computer."
         >
           {state.online ? 'Protected' : 'Guard offline · output disabled'}
         </span>
@@ -120,7 +144,7 @@ export function App({ controller }: { controller: StudioController }) {
         </section>
         <aside className="glass">
           <div className="tabs" role="tablist">
-            {TABS.map(({ id, label, Icon }) => (
+            {TABS.map(({ id, label }) => (
               <button
                 key={id}
                 id={`tab-${id}`}
@@ -130,7 +154,6 @@ export function App({ controller }: { controller: StudioController }) {
                 className={id === 'share' && isSharing(state) ? 'on' : ''}
                 onClick={() => setTab(id)}
               >
-                <Icon aria-hidden />
                 {label}
               </button>
             ))}

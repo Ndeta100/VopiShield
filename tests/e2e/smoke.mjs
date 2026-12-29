@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, desktopCapturer } from 'electron'
-import { verifyBrowser } from './browsers.mjs'
+import { verifyAssistant } from './assistant.mjs'
+import { redShare, verifyBrowser } from './browsers.mjs'
 import { soak } from './soak.mjs'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -17,6 +18,7 @@ export default async function smoke({
   guard,
   directory,
   ffmpeg,
+  openAi,
   pausePreview,
 }) {
   let file = path.join(directory, 'sample.webm')
@@ -45,6 +47,8 @@ export default async function smoke({
     )
   }
   await until('window.shield && document.querySelector("#demo")')
+  // The first picture also needs the typeface.
+  await js('document.fonts.ready.then(()=>0)')
   await wait(600)
   fs.writeFileSync(
     path.join(screenshots, 'preview.png'),
@@ -304,12 +308,13 @@ export default async function smoke({
       frames: hidden.length,
       leaks: leaks.length,
       text: least(hidden.slice(9), 'dark'),
-      control: least(visible.slice(9), 'red'),
+      control: redShare(visible, 300),
     })
     if (leaks.length) console.log('Leaks', leaks.slice(0, 20).join(' '))
     if (hidden.length < 120 || least(hidden.slice(9), 'dark') < 300)
       throw Error('Ordinary text is missing')
-    if (least(visible.slice(9), 'red') < 300) throw Error('The test is blind')
+    if (redShare(visible, 300) < 0.8)
+      throw Error('The test is blind: ' + visible.map((f) => f.red).join(' '))
     if (leaks.length) throw Error('Private text was visible')
   }
 
@@ -777,6 +782,8 @@ export default async function smoke({
     await until('document.body.innerText.includes("Private text found")')
     await wait(500)
     await shot('look-areas.png')
+    await click('tab-settings')
+    await shot('look-settings.png')
     await record('record')
     await click('tab-share')
     await wait(1200)
@@ -862,7 +869,31 @@ export default async function smoke({
     window.destroy()
   }
 
+  const assistant = async () => {
+    const window = await createTarget(900, 560)
+    await window.webContents.executeJavaScript(
+      'document.body.style.cssText="margin:0;padding:40px;background:#fff;color:#151a2e;font:20px/2 Segoe UI";document.body.innerHTML="<b>Order 20481</b><div>Contact: John Smith, sales team</div><div>Reply to john.smith@example.com before Friday.</div>";0',
+    )
+    await pickTarget(false)
+    await verifyAssistant({
+      js,
+      click,
+      until,
+      endpoints: openAi,
+      root: app.getAppPath(),
+      shot: async (name) => {
+        await wait(400)
+        const picture = await wc.capturePage()
+        fs.writeFileSync(path.join(screenshots, name), picture.toPNG())
+      },
+    })
+    fs.unlinkSync(file)
+    window.destroy()
+  }
   const parts = {
+    // Far from `crash`: two failures in a row end the app on purpose.
+    hang: () => verifyCrashRecovery(true),
+    assistant,
     styles: verifyStyles,
     frosted: () => verifyHiding('frosted'),
     firefox: browser('firefox'),
@@ -876,7 +907,6 @@ export default async function smoke({
     shared: verifySharedSound,
     camera: verifyCamera,
     crash: () => verifyCrashRecovery(),
-    hang: () => verifyCrashRecovery(true),
     pictures: takePictures,
   }
   if (process.env.VOPI_SOAK) {
@@ -991,7 +1021,7 @@ export default async function smoke({
   await wait(1000)
   target.setSize(520, 360)
   await until(
-    'document.querySelector(".source").innerText.includes("Select a window")',
+    'document.querySelector(".source").innerText.includes("Choose a window")',
   )
   // A lost window ends the recording. It must not go on in the dark.
   await until(
@@ -1058,7 +1088,7 @@ export default async function smoke({
   }
   target.minimize()
   await until(
-    'document.querySelector(".source").innerText.includes("Select a window")',
+    'document.querySelector(".source").innerText.includes("Choose a window")',
   )
   console.log('Texture reuse and minimization passed')
   target.restore()
@@ -1066,7 +1096,7 @@ export default async function smoke({
   await pickTarget()
   target.destroy()
   await until(
-    'document.querySelector(".source").innerText.includes("Select a window")',
+    'document.querySelector(".source").innerText.includes("Choose a window")',
   )
   console.log('Synthetic window capture and loss passed')
   for (const [name, part] of Object.entries(parts)) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { INITIAL_ASSISTANT } from '../../../src/shared/assistant'
 import { StudioController } from '../../../src/renderer/studio/studio-controller'
 import type { CoverReason, RecordingInfo } from '../../../src/shared/ipc'
 import type { OutputTarget } from '../../../src/shared/schemas'
@@ -30,6 +31,11 @@ function setup() {
     setHiding: vi.fn(() => Promise.resolve()),
     onHidden: () => () => {},
     setStyle: vi.fn(() => Promise.resolve()),
+    assistant: () => Promise.resolve(INITIAL_ASSISTANT),
+    act: () => Promise.resolve(),
+    done: () => Promise.resolve(),
+    onAssistant: () => () => {},
+    onTool: () => () => {},
     onPage: () => () => {},
     status: vi.fn(() => Promise.resolve({ online: true, shortcut: true })),
     cover: vi.fn(() => Promise.resolve()),

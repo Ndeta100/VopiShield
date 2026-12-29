@@ -1,5 +1,6 @@
 import { ipcMain, shell, type BrowserWindow } from 'electron'
 import { z } from 'zod'
+import { assistantActionSchema } from '../shared/assistant'
 import type { IpcChannel, IpcEvents, IpcRequests } from '../shared/ipc'
 import {
   coverStyleSchema,
@@ -9,6 +10,8 @@ import {
   outputSchema,
   videoSettingsSchema,
 } from '../shared/schemas'
+import type { Assistant } from './assistant/assistant'
+import type { ToolRunner } from './assistant/tool-runner'
 import type { GuardClient } from './guard/guard-client'
 import type { SpeakerList } from './recording/speakers'
 import type { StudioSession } from './studio-session'
@@ -43,6 +46,9 @@ const payloads = {
   reveal: z.tuple([]),
   discard: z.tuple([]),
   update: z.tuple([]),
+  assistant: z.tuple([]),
+  act: z.tuple([assistantActionSchema]),
+  done: z.tuple([idSchema, z.string().max(4000)]),
 } satisfies { [C in IpcChannel]: z.ZodType<IpcRequests[C]['args']> }
 
 type Handlers = {
@@ -58,6 +64,8 @@ export function registerIpc(
   picker: WindowPicker,
   speakers: SpeakerList,
   onAlive: () => void,
+  assistant: Assistant,
+  tools: ToolRunner,
 ): void {
   const handlers: Handlers = {
     windows: () => picker.list(window.getMediaSourceId()),
@@ -98,6 +106,9 @@ export function registerIpc(
       return true
     },
     update: () => checkForUpdate(() => studio.recording),
+    assistant: () => assistant.state,
+    act: (action) => assistant.act(action),
+    done: (id, text) => tools.finish(id, text),
   }
 
   function register<C extends IpcChannel>(channel: C) {

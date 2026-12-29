@@ -2,6 +2,8 @@ import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, dialog, type BrowserWindow } from 'electron'
+import { createAssistant } from './assistant/create'
+import { ToolRunner } from './assistant/tool-runner'
 import type { CaptureWorkerData } from './capture/messages'
 import createCaptureWorker from './capture/capture-worker?nodeWorker'
 import { encodeHiding, encodeStyle } from './capture/hiding-packet'
@@ -30,6 +32,22 @@ const smokeDirectory = smokeTest
   : null
 // Keep tests away from the user's settings and from a running copy of the app.
 if (smokeDirectory) app.setPath('userData', join(smokeDirectory, 'profile'))
+
+// The smoke test plays OpenAI itself and fills in its addresses. Until then
+// they lead nowhere, so a test can never reach a real account.
+const testAccount = {
+  endpoints: {
+    issuer: '',
+    authorize: '',
+    token: '',
+    revoke: '',
+    keys: '',
+    api: '',
+  },
+  openUrl: async (url: string) => void (await fetch(url)),
+}
+if (smokeTest)
+  process.env['VOPISHIELD_PIPE'] = `\\\\.\\pipe\\vopishield-test-${process.pid}`
 
 let window: BrowserWindow | null = null
 let guard: GuardClient | null = null
@@ -117,6 +135,7 @@ const CRASH_WINDOW_MS = 60_000
 function recoverFromCrash(
   parent: BrowserWindow,
   session: StudioSession,
+  tools: ToolRunner,
 ): Heartbeat {
   let lastCrash = -Infinity
   const { webContents } = parent
@@ -140,6 +159,7 @@ function recoverFromCrash(
   function recover(reason: string) {
     logger.error('Renderer stopped:', reason)
     heartbeat.alive()
+    tools.reset()
     session.disconnect()
     const finished = session.finishAll()
     if (reason === 'clean-exit') return
@@ -149,6 +169,8 @@ function recoverFromCrash(
     void finished.then(async () => {
       if (parent.isDestroyed()) return
       if (!repeated) return loadDashboard(parent, devServer)
+      // Nothing is left to watch. It would only report the same end again.
+      heartbeat.stop()
       await dialog.showMessageBox(parent, {
         type: 'error',
         message: 'VopiShield keeps stopping. Any recording was closed.',
@@ -172,7 +194,8 @@ async function start(): Promise<void> {
   const session = createStudio(main, guardClient)
   studio = session
 
-  const heartbeat = recoverFromCrash(main, session)
+  const tools = new ToolRunner((id, call) => sendEvent(main, 'tool', id, call))
+  const heartbeat = recoverFromCrash(main, session, tools)
   main.webContents.on('destroyed', () => session.disconnect())
   confirmClose(main, session)
   registerIpc(
@@ -182,6 +205,12 @@ async function start(): Promise<void> {
     new WindowPicker(),
     new SpeakerList(nativePaths().recorder),
     () => heartbeat.alive(),
+    await createAssistant({
+      runTool: (call) => tools.run(call),
+      onChange: (state) => sendEvent(main, 'assistant', state),
+      ...(smokeTest ? { test: testAccount } : {}),
+    }),
+    tools,
   )
 
   await guardClient.request('C')
@@ -197,6 +226,7 @@ async function start(): Promise<void> {
       guard: guardClient,
       directory: smokeDirectory,
       ffmpeg: nativePaths().ffmpeg,
+      openAi: testAccount.endpoints,
       pausePreview: (paused: boolean) => session.pausePreview(paused),
     })
   }

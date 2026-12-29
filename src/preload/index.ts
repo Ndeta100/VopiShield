@@ -152,6 +152,11 @@ const api: ShieldApi = {
   reveal: () => invoke('reveal'),
   discard: () => invoke('discard'),
   update: () => invoke('update'),
+  assistant: () => invoke('assistant'),
+  act: (action) => invoke('act', action),
+  done: (id, text) => invoke('done', id, text),
+  onAssistant: (listener) => on('assistant', listener),
+  onTool: (listener) => on('tool', listener),
   onLoss(listener) {
     notifyLoss = listener
     return () => {

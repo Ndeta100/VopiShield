@@ -19,6 +19,11 @@ extraResources:
       - VopiRecorder.exe
       - VopiCameraSetup.exe
       - VopiCapture.node
+  - from: dist/mcp/VopiShield.mcpb
+    to: VopiShield.mcpb
+  # The same tools for command-line AI apps.
+  - from: dist/mcp/server.mjs
+    to: assistant-server.mjs
   # GPL-3.0-or-later, like VopiShield itself. See docs/release.md.
   - from: node_modules/ffmpeg-static
     to: native

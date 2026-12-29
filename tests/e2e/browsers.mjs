@@ -278,6 +278,13 @@ function count(ffmpeg, file) {
   return frames
 }
 
+/**
+ * How many of the frames show enough red. A recording starts with a short dark
+ * cover, so a few without any are normal.
+ */
+export const redShare = (frames, least) =>
+  frames.filter(({ red }) => red >= least).length / frames.length
+
 export async function verifyBrowser(kind, studio) {
   if (!fs.existsSync(BROWSERS[kind]))
     return console.log(`${kind} skipped: not installed`)
@@ -314,7 +321,7 @@ export async function verifyBrowser(kind, studio) {
       fs.unlinkSync(file)
       return { frames, marks }
     }
-    const control = await record([], 500)
+    const control = await record([], 1200)
     await studio.click('tabs')
     await studio.until(pressed)
     await wait(1500)
@@ -323,8 +330,6 @@ export async function verifyBrowser(kind, studio) {
     const leaks = frames.flatMap(({ red }, index) =>
       red > 3 ? [[index, red]] : [],
     )
-    const least = (list, key) =>
-      Math.min(...list.slice(9).map((one) => one[key]))
     // The page must have made room for a toolbar, or nothing was tested.
     const areas = frames.map((one) => one.page).filter((area) => area > 1000)
     const moved = Math.min(...areas) < 0.98 * Math.max(...areas)
@@ -332,7 +337,7 @@ export async function verifyBrowser(kind, studio) {
     console.log(kind, {
       frames: frames.length,
       leaks: leaks.length,
-      control: least(control.frames, 'red'),
+      control: redShare(control.frames, 1000),
       moved,
       pageShown: Math.round(shown * 100) + '%',
     })
@@ -351,8 +356,11 @@ export async function verifyBrowser(kind, studio) {
           .join(' '),
       )
     }
-    if (least(control.frames, 'red') < 1000)
-      throw Error(`${kind}: the test is blind`)
+    if (redShare(control.frames, 1000) < 0.8)
+      throw Error(
+        `${kind}: the test is blind: ` +
+          control.frames.map(({ red }) => red).join(' '),
+      )
     if (leaks.length) throw Error(`${kind}: tabs or address were visible`)
     if (!moved) throw Error(`${kind}: no toolbar appeared`)
     if (shown < 0.6) throw Error(`${kind}: the page is missing`)

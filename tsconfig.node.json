@@ -8,9 +8,11 @@
     "src/main",
     "src/preload",
     "src/shared",
+    "src/mcp",
     "tests/native",
     "tests/unit/main",
     "tests/unit/shared",
+    "tests/openai-stub.d.mts",
     "*.config.ts"
   ]
 }

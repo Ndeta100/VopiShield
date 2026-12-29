@@ -1,13 +1,13 @@
-import { X } from 'lucide-react'
+import { CreditCard, KeyRound, Mail, PanelTop, X } from 'lucide-react'
 import { useState } from 'react'
 import { hidingSchema } from '../../shared/schemas'
 import type { StudioController, StudioState } from './studio-controller'
 
 const KINDS = [
-  { id: 'emails', label: 'Email addresses' },
-  { id: 'cards', label: 'Card numbers' },
-  { id: 'keys', label: 'Passwords and keys' },
-  { id: 'browser', label: 'Browser tabs and address' },
+  { id: 'emails', label: 'Email addresses', Icon: Mail },
+  { id: 'cards', label: 'Card numbers', Icon: CreditCard },
+  { id: 'keys', label: 'Passwords and keys', Icon: KeyRound },
+  { id: 'browser', label: 'Browser tabs', Icon: PanelTop },
 ] as const
 
 function hint({ native, hidden, page }: StudioState): string {
@@ -41,19 +41,24 @@ export function HidingPanel({ controller, state }: Props) {
       <p role="status" className={state.hidden === null ? 'warning' : ''}>
         {hint(state)}
       </p>
-      {KINDS.map(({ id, label }) => (
-        <label className="switch" key={id}>
-          {label}
-          <input
-            type="checkbox"
-            role="switch"
-            checked={hiding[id]}
-            onChange={({ target }) =>
-              controller.updateHiding({ [id]: target.checked })
-            }
-          />
-        </label>
-      ))}
+      <div className="group">
+        {KINDS.map(({ id, label, Icon }) => (
+          <label className="switch" key={id}>
+            <i className="dot">
+              <Icon aria-hidden />
+            </i>
+            {label}
+            <input
+              type="checkbox"
+              role="switch"
+              checked={hiding[id]}
+              onChange={({ target }) =>
+                controller.updateHiding({ [id]: target.checked })
+              }
+            />
+          </label>
+        ))}
+      </div>
       <form
         onSubmit={(event) => {
           event.preventDefault()

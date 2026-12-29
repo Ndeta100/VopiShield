@@ -4,8 +4,8 @@ import type { UpdateResult } from '../shared/ipc'
 import { logger } from './logger'
 
 /**
- * Checks GitHub Releases, only when the user asks. This is the app's single
- * network request. An update is verified against its published checksum and
+ * Checks GitHub Releases, only when the user asks. An update is
+ * verified against its published checksum and
  * installed on the next exit, never during a recording.
  */
 export async function checkForUpdate(
