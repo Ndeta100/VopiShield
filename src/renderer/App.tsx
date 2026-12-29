@@ -46,6 +46,13 @@ export function App({ controller }: { controller: StudioController }) {
         </span>
         <LockKeyhole aria-hidden />
         Local only
+        <button
+          className="link"
+          disabled={state.phase !== 'idle'}
+          onClick={() => void controller.checkForUpdate()}
+        >
+          Check for updates
+        </button>
       </header>
       <section className="title">
         <div>
@@ -80,7 +87,19 @@ export function App({ controller }: { controller: StudioController }) {
           <ShortcutHint available={state.shortcut} />
         </aside>
       </div>
-      <p role="status">{state.notice}</p>
+      <div className="notice">
+        <p role="status">{state.notice}</p>
+        {state.saved && state.phase === 'idle' && (
+          <>
+            <button onClick={() => void controller.revealRecording()}>
+              Show in folder
+            </button>
+            <button onClick={() => void controller.discardRecording()}>
+              Delete recording
+            </button>
+          </>
+        )}
+      </div>
       <WindowPicker
         ref={dialog}
         windows={windows}

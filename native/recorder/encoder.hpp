@@ -1,21 +1,9 @@
 #pragma once
+#include "handle.hpp"
 #include "settings.hpp"
 #include <string>
 #include <stdexcept>
 #include <windows.h>
-
-struct Handle {
-    HANDLE value{};
-    Handle() = default;
-    Handle(const Handle &) = delete;
-    Handle &operator=(const Handle &) = delete;
-    ~Handle() { close(); }
-    void close() {
-        if (value && value != INVALID_HANDLE_VALUE)
-            CloseHandle(value);
-        value = nullptr;
-    }
-};
 
 // Only the protected frames or compressed packets and a local, exclusive output handle
 // enter FFmpeg. It never receives capture access, the source title or a URL.
@@ -27,7 +15,8 @@ public:
     const DWORD bytes;
     explicit Encoder(VideoSettings settings)
         : config(settings), bytes(settings.width * settings.height * 4) {}
-    void start(const wchar_t *exe, const wchar_t *path, const std::wstring &codec) {
+    void start(const wchar_t *exe, const wchar_t *path, const std::wstring &codec,
+               const std::wstring &audio = {}) {
         SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         Handle reader, file, errors;
         if (!CreatePipe(&reader.value, &input.value, &sa, 1 << 20) ||
@@ -48,19 +37,28 @@ public:
         info.hStdOutput = file.value;
         info.hStdError = errors.value;
         PROCESS_INFORMATION pi{};
+        // Raw PCM needs no probing. Open it first: FFmpeg opens its inputs in
+        // order, and the audio pipe always has data before the first picture.
+        const std::wstring sound =
+            audio.empty() ? L""
+                          : L"-thread_queue_size 1024 -probesize 32 -analyzeduration 0 "
+                            L"-f s16le -ar 48000 -ac 2 -i " +
+                                audio + L" ";
+        const std::wstring streams = audio.empty() ? L"-an "
+                                     : codec == L"vp8"
+                                         ? L"-map 1:v -map 0:a -c:a libopus -b:a 128k "
+                                         : L"-map 1:v -map 0:a -c:a aac -b:a 160k ";
         std::wstring command =
-            L"ffmpeg -nostdin -loglevel error -f rawvideo -pixel_format bgra "
-            L"-video_size " +
-            std::to_wstring(config.width) + L"x" + std::to_wstring(config.height) +
-            L" -framerate " + std::to_wstring(config.fps) + L" -i pipe:0 -an -b:v " +
-            std::to_wstring(config.mbps) + L"M -g " + std::to_wstring(config.fps * 2) + L" ";
+            L"ffmpeg -nostdin -loglevel error " + sound +
+            L"-f rawvideo -pixel_format bgra -video_size " + std::to_wstring(config.width) + L"x" +
+            std::to_wstring(config.height) + L" -framerate " + std::to_wstring(config.fps) +
+            L" -i pipe:0 " + streams + L"-b:v " + std::to_wstring(config.mbps) + L"M -g " +
+            std::to_wstring(config.fps * 2) + L" ";
         if (codec == L"amf_gpu") {
-            command =
-                L"ffmpeg -nostdin -loglevel error -fflags +genpts -framerate " +
-                std::to_wstring(config.fps) +
-                L" -f h264 "
-                L"-i pipe:0 -an -c:v copy -movflags +frag_keyframe+empty_moov+default_base_moof "
-                L"-frag_duration 500000 -f mp4 pipe:1";
+            command = L"ffmpeg -nostdin -loglevel error " + sound + L"-fflags +genpts -framerate " +
+                      std::to_wstring(config.fps) + L" -f h264 -i pipe:0 " + streams +
+                      L"-c:v copy -movflags +frag_keyframe+empty_moov+default_base_moof "
+                      L"-frag_duration 500000 -f mp4 pipe:1";
         } else if (codec == L"vp8") {
             command += L"-c:v libvpx -deadline realtime -cpu-used 8 -threads 4 -lag-in-frames 0 "
                        L"-pix_fmt yuv420p -cluster_time_limit 500 -f webm pipe:1";
@@ -98,8 +96,10 @@ public:
             total += sent;
         }
     }
+    // Ends the video stream. FFmpeg then waits for the audio to end as well.
+    void closeInput() { input.close(); }
     bool finish() {
-        input.close();
+        closeInput();
         DWORD result = 1;
         if (WaitForSingleObject(process.value, 10000) != WAIT_OBJECT_0) {
             TerminateProcess(process.value, 1);

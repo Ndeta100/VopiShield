@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import type { VideoSettings } from '../../shared/schemas'
 import type { OutputSlot } from '../capture/window-capture'
 import { logger } from '../logger'
-import { videoArgs, type Codec } from './encoding'
+import { videoArgs, type Sink } from './encoding'
 
 export interface NativeRecorder {
   readonly ready: Promise<boolean>
@@ -16,8 +16,11 @@ export interface NativeRecorder {
 export interface RecorderOptions {
   binary: string
   ffmpeg: string
-  destination: string
-  codec: Codec
+  /** Null for live output. */
+  destination: string | null
+  codec: Sink
+  /** Record this window's app. Omit for silent video. */
+  audioWindow?: number
   settings: VideoSettings
   requestFrame: (
     session: number,
@@ -40,9 +43,10 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
     options.binary,
     [
       options.ffmpeg,
-      options.destination,
+      options.destination ?? '-',
       options.codec,
       ...videoArgs(options.settings),
+      ...(options.audioWindow ? [String(options.audioWindow)] : []),
     ],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
   )

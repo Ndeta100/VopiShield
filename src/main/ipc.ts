@@ -1,9 +1,15 @@
-import { ipcMain, type BrowserWindow } from 'electron'
+import { ipcMain, shell, type BrowserWindow } from 'electron'
 import { z } from 'zod'
 import type { IpcChannel, IpcEvents, IpcRequests } from '../shared/ipc'
-import { idSchema, masksSchema, videoSettingsSchema } from '../shared/schemas'
+import {
+  idSchema,
+  masksSchema,
+  outputSchema,
+  videoSettingsSchema,
+} from '../shared/schemas'
 import type { GuardClient } from './guard/guard-client'
 import type { StudioSession } from './studio-session'
+import { checkForUpdate } from './updater'
 import type { WindowPicker } from './window-picker'
 
 /** Every payload is validated here, before any handler runs. */
@@ -18,9 +24,12 @@ const payloads = {
   arm: z.tuple([idSchema]),
   pulse: z.tuple([idSchema]),
   frame: z.tuple([idSchema, idSchema]),
-  begin: z.tuple([z.boolean(), videoSettingsSchema]),
+  begin: z.tuple([z.boolean(), videoSettingsSchema, outputSchema]),
   write: z.tuple([z.instanceof(ArrayBuffer)]),
   finish: z.tuple([]),
+  reveal: z.tuple([]),
+  discard: z.tuple([]),
+  update: z.tuple([]),
 } satisfies { [C in IpcChannel]: z.ZodType<IpcRequests[C]['args']> }
 
 type Handlers = {
@@ -49,9 +58,22 @@ export function registerIpc(
     arm: (session) => studio.arm(session),
     pulse: (session) => studio.pulse(session),
     frame: (session, sequence) => studio.approveDemoFrame(session, sequence),
-    begin: (native, settings) => studio.begin(native, settings),
+    begin: (native, settings, target) => studio.begin(native, settings, target),
     write: (data) => studio.write(data),
     finish: () => studio.finish(),
+    reveal: () => {
+      const file = studio.lastFile
+      if (file) shell.showItemInFolder(file)
+      return file !== null
+    },
+    discard: async () => {
+      const file = studio.lastFile
+      if (!file) return false
+      await shell.trashItem(file)
+      studio.forgetLastFile()
+      return true
+    },
+    update: () => checkForUpdate(() => studio.recording),
   }
 
   function register<C extends IpcChannel>(channel: C) {

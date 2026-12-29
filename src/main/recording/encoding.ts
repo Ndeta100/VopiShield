@@ -10,6 +10,8 @@ export const ENCODER_NAMES = {
   vp8: 'CPU · VP8',
 } as const
 export type Codec = keyof typeof ENCODER_NAMES
+/** Live output shows frames in a window and encodes nothing. */
+export type Sink = Codec | 'live'
 
 /** Hardware first, CPU last. The first encoder to pass a probe wins. */
 const H264_PREFERENCE = ['amf_gpu', 'nvenc', 'amf', 'qsv', 'x264'] as const

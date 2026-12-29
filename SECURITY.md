@@ -9,7 +9,9 @@
 
 ## Enforced today
 
-- The dashboard is sandboxed, isolated from Node and limited by a content security policy. Network requests and permission prompts are denied.
+- The dashboard is sandboxed, isolated from Node and limited by a content security policy. Network requests and permission prompts are denied. Its own window is hidden from screen capture, so a private review cannot leak into a full-screen share.
+- The app makes one kind of network request: an update check against GitHub Releases, only when the user selects **Check for updates**.
+- App sound is opt-in, limited to the selected app and its child processes, and silent whenever the picture is covered.
 - Main checks the sender and validates every payload in [ipc.ts](src/main/ipc.ts) before a handler runs.
 - Packaged builds ignore the test hook, disable Node flags and load code only from an integrity-checked archive.
 - Logs hold event names, encoder choices and error codes. Never add window titles, file paths or pixels.

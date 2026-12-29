@@ -30,6 +30,9 @@ function setup() {
     begin: vi.fn((): Promise<RecordingInfo | null> => Promise.resolve(info)),
     write: vi.fn(() => Promise.resolve()),
     finish: vi.fn(() => Promise.resolve(true)),
+    reveal: vi.fn(() => Promise.resolve(true)),
+    discard: vi.fn(() => Promise.resolve(true)),
+    update: vi.fn(() => Promise.resolve({ status: 'current' as const })),
     onLoss: (listener: () => void) => {
       lose = listener
       return () => {}
@@ -212,4 +215,60 @@ describe('masks', () => {
     await t.controller.removeMask(0)
     expect(t.api.setMasks).not.toHaveBeenCalled()
   })
+})
+
+describe('live output', () => {
+  const live = { encoder: 'Test', format: 'Live window' } as const
+
+  test('needs the same approval and leaves no file behind', async () => {
+    await t.controller.loadWindow(0, 'Notes')
+    t.api.begin.mockResolvedValueOnce(live)
+    await t.controller.startRecording('live')
+    expect(t.api.begin).toHaveBeenCalledWith(true, expect.anything(), 'live')
+    expect(t.api.arm).toHaveBeenCalledOnce()
+    t.controller.hide()
+    expect(t.state().mode).toBe('covered')
+    await t.controller.stopRecording()
+    expect(t.state()).toMatchObject({ phase: 'idle', saved: false })
+  })
+})
+
+describe('editing a mask', () => {
+  beforeEach(async () => {
+    await t.controller.loadWindow(0, 'Notes')
+    await mask()
+  })
+
+  test('dragging it moves it through the GPU', async () => {
+    expect(t.controller.startMask({ x: 30, y: 30 })).toBe(true)
+    expect(t.state().selected).toBe(0)
+    await t.controller.finishMask({ x: 130, y: 80 })
+    const moved = { x: 110, y: 60, w: 40, h: 40 }
+    expect(t.api.setMasks).toHaveBeenLastCalledWith([moved])
+    expect(t.state().masks).toEqual([moved])
+  })
+
+  test('a click selects without another GPU update', async () => {
+    t.api.setMasks.mockClear()
+    t.controller.startMask({ x: 30, y: 30 })
+    await t.controller.finishMask({ x: 30, y: 30 })
+    expect(t.state().selected).toBe(0)
+    expect(t.api.setMasks).not.toHaveBeenCalled()
+  })
+
+  test('masks are locked while recording', async () => {
+    await t.controller.startRecording()
+    t.api.setMasks.mockClear()
+    expect(t.controller.startMask({ x: 30, y: 30 })).toBe(false)
+    await t.controller.nudgeMask(0, 8, 0, false)
+    expect(t.api.setMasks).not.toHaveBeenCalled()
+  })
+})
+
+test('a finished recording can be deleted once', async () => {
+  await t.record()
+  await t.controller.stopRecording()
+  expect(t.state().saved).toBe(true)
+  await t.controller.discardRecording()
+  expect(t.state()).toMatchObject({ saved: false })
 })

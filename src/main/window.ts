@@ -23,6 +23,7 @@ export function createMainWindow(devServer: string | undefined): BrowserWindow {
     minHeight: 730,
     autoHideMenuBar: true,
     title: 'VopiShield',
+    icon: join(import.meta.dirname, '../../resources/icon.png'),
     backgroundColor: '#101219',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
@@ -33,6 +34,8 @@ export function createMainWindow(devServer: string | undefined): BrowserWindow {
       backgroundThrottling: false,
     },
   })
+  // The private review must not leak into someone's full-screen share.
+  window.setContentProtection(true)
   const { webContents } = window
   lockDown(webContents.session, devServer)
   webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

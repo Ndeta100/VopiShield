@@ -76,3 +76,23 @@ test('a missing recorder binary settles instead of hanging', async () => {
   await expect(recorder.ready).resolves.toBe(false)
   await expect(recorder.stop()).resolves.toBe(false)
 })
+
+test.runIf(windows)(
+  'live output starts covered, covers a stalled controller and exits',
+  async () => {
+    const child = spawn(binary, ['-', '-', 'live', '720', '30', '4'])
+    onTestFinished(() => void child.kill())
+    const lines: string[] = []
+    const finished = once(child, 'close')
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      lines.push(line)
+      if (line.startsWith('READY')) child.stdin.write('A 1\n')
+      if (line.startsWith('FAULT')) child.stdin.write('S\n')
+    })
+    expect((await finished)[0], lines.join()).toBe(0)
+    const [type, frames, covers] = lines.at(-1)!.split(' ')
+    expect(type).toBe('DONE')
+    expect(Number(frames)).toBeGreaterThan(0)
+    expect(frames).toBe(covers)
+  },
+)

@@ -12,12 +12,15 @@ export const videoSettingsSchema = z.strictObject({
   height: z.literal(VIDEO_OPTIONS.height),
   fps: z.literal(VIDEO_OPTIONS.fps),
   mbps: z.literal(VIDEO_OPTIONS.mbps),
+  /** Record the selected app's own sound. Never the microphone. */
+  audio: z.boolean(),
 })
 export type VideoSettings = z.infer<typeof videoSettingsSchema>
 export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
   height: 720,
   fps: 30,
   mbps: 4,
+  audio: false,
 }
 
 // Pointer scaling can overshoot the far edge by a rounding error.
@@ -37,6 +40,10 @@ export const maskSchema = z
   )
 export type Mask = z.infer<typeof maskSchema>
 export const masksSchema = z.array(maskSchema).max(MAX_MASKS)
+
+/** A file on disk, or a window that OBS, Zoom or Teams can share. */
+export const outputSchema = z.enum(['file', 'live'])
+export type OutputTarget = z.infer<typeof outputSchema>
 
 /** Session, sequence, source and revision identifiers all start at one. */
 export const idSchema = z.int().positive()

@@ -20,11 +20,12 @@ Ordered by risk. The first three block distribution.
 1. [x] Choose a license: GPL-3.0-or-later, compatible with the bundled FFmpeg.
 2. [ ] Sign the app, the guard, the recorder and the capture module. Unsigned recorders trigger SmartScreen and antivirus warnings.
 3. [ ] Run the [verification plan](testing.md) on NVIDIA, Intel and hybrid GPUs. Only AMD has been tested.
-4. [ ] Recover from a renderer crash. The recording is finalized but the window stays blank.
-5. [ ] Record audio with an explicit mute rule.
-6. [ ] Add resizable masks, keyboard mask editing and saved layouts per app.
-7. [ ] Add playback and deletion after recording, as [SECURITY.md](../SECURITY.md) requires.
-8. [ ] Add signed updates with rollback.
+4. [ ] Test the live window in each supported app and record the versions.
+5. [ ] Add a virtual camera with `MFCreateVirtualCamera`. It needs a signed, machine-wide component and an administrator installer.
+6. [ ] Allow recording and live output at the same time.
+7. [ ] Offer saved mask layouts per app.
+
+Done: live output window, app sound with mute on cover, movable masks with keyboard support, renderer crash recovery, playback and deletion after recording, manual updates.
 
 ## M0 — Design and reference tests
 

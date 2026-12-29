@@ -96,6 +96,31 @@ function confirmClose(parent: BrowserWindow, session: StudioSession): void {
   })
 }
 
+const CRASH_WINDOW_MS = 60_000
+
+/** Finalizes the recording, then reopens the dashboard covered and idle. */
+function recoverFromCrash(parent: BrowserWindow, session: StudioSession) {
+  let lastCrash = -Infinity
+  parent.webContents.on('render-process-gone', (_event, { reason }) => {
+    logger.error('Renderer stopped:', reason)
+    session.disconnect()
+    const finished = session.finish()
+    if (reason === 'clean-exit') return
+    const now = performance.now()
+    const repeated = now - lastCrash < CRASH_WINDOW_MS
+    lastCrash = now
+    void finished.then(async () => {
+      if (parent.isDestroyed()) return
+      if (!repeated) return loadDashboard(parent, devServer)
+      await dialog.showMessageBox(parent, {
+        type: 'error',
+        message: 'VopiShield keeps stopping. Any recording was closed.',
+      })
+      app.quit()
+    })
+  })
+}
+
 async function start(): Promise<void> {
   await app.whenReady()
   const main = createMainWindow(devServer)
@@ -110,11 +135,7 @@ async function start(): Promise<void> {
   const session = createStudio(main, guardClient)
   studio = session
 
-  main.webContents.on('render-process-gone', (_event, { reason }) => {
-    logger.error('Renderer stopped:', reason)
-    session.disconnect()
-    void session.finish()
-  })
+  recoverFromCrash(main, session)
   main.webContents.on('destroyed', () => session.disconnect())
   confirmClose(main, session)
   registerIpc(main, session, guardClient, new WindowPicker())

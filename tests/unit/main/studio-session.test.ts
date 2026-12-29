@@ -260,3 +260,43 @@ describe('recording lifecycle', () => {
     expect(() => t.studio.write(new ArrayBuffer(1))).toThrow('Not recording')
   })
 })
+
+describe('outputs', () => {
+  test('live output skips the file and the encoder, not the approval', async () => {
+    t.studio.select(100, 1)
+    await t.studio.begin(true, DEFAULT_VIDEO_SETTINGS, 'live')
+    expect(t.deps.chooseDestination).not.toHaveBeenCalled()
+    expect(t.deps.startRecorder).toHaveBeenCalledWith(
+      expect.objectContaining({ codec: 'live', destination: null }),
+    )
+    const id = (await t.studio.preview(false))!
+    await expect(t.requestFrame(id, 1)).resolves.toBeNull()
+    await t.studio.arm(id)
+    await expect(t.requestFrame(id, 1)).resolves.toBe(t.slot)
+    await t.studio.finish()
+    expect(t.studio.lastFile).toBeNull()
+  })
+
+  test('the demo cannot go live', async () => {
+    await expect(
+      t.studio.begin(false, DEFAULT_VIDEO_SETTINGS, 'live'),
+    ).rejects.toThrow()
+  })
+
+  test('sound is off unless requested, and tied to the window', async () => {
+    await t.record()
+    expect(t.deps.startRecorder.mock.lastCall![0].audioWindow).toBeUndefined()
+    await t.studio.finish()
+    await t.studio.begin(true, { ...DEFAULT_VIDEO_SETTINGS, audio: true })
+    expect(t.deps.startRecorder.mock.lastCall![0].audioWindow).toBe(100)
+  })
+
+  test('only a finished file is offered to the dashboard', async () => {
+    await t.record()
+    expect(t.studio.lastFile).toBeNull()
+    await t.studio.finish()
+    expect(t.studio.lastFile).toBe('clip.mp4')
+    t.studio.forgetLastFile()
+    expect(t.studio.lastFile).toBeNull()
+  })
+})

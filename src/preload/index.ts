@@ -140,9 +140,13 @@ const api: ShieldApi = {
   arm: (session) => invoke('arm', session),
   pulse: (session) => invoke('pulse', session),
   frame: (session, sequence) => invoke('frame', session, sequence),
-  begin: (native, settings) => invoke('begin', native, settings),
+  begin: (native, settings, target) =>
+    invoke('begin', native, settings, target),
   write: (data) => invoke('write', data),
   finish: () => invoke('finish'),
+  reveal: () => invoke('reveal'),
+  discard: () => invoke('discard'),
+  update: () => invoke('update'),
   onLoss(listener) {
     notifyLoss = listener
     return () => {

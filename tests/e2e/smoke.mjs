@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, desktopCapturer } from 'electron'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -76,7 +76,7 @@ export default async function smoke({
     })
     await wait(80)
   }
-  await until('document.body.innerText.includes("Remove mask")')
+  await until('document.querySelector(".list .remove")')
   await click('record')
   await until('document.body.innerText.includes("Stop recording")')
   await wait(1000)
@@ -136,6 +136,146 @@ export default async function smoke({
     await wait(600)
     return window
   }
+  async function record(id) {
+    await until('!document.querySelector("#record").disabled')
+    await click(id)
+    await until('/Stop (recording|live output)/.test(document.body.innerText)')
+  }
+  async function shieldReviewResume() {
+    await click('shield')
+    await until('document.body.innerText.includes("Review window")')
+    await wait(900)
+    await js('document.querySelector(".empty button").click()')
+    await until('document.querySelector(".review button")')
+    await js('document.querySelector(".review button").click()')
+    await until('!document.querySelector(".review")')
+  }
+
+  /** Watches the shared window the way OBS or Zoom would: by capturing it. */
+  async function verifyLiveOutput() {
+    const window = await createTarget(490, 310)
+    await pickTarget()
+    await record('live')
+    const center = async () => {
+      const sources = await desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width: 320, height: 200 },
+      })
+      const output = sources.find(
+        ({ name }) => name === 'VopiShield Live Output',
+      )
+      if (!output) return 'missing'
+      const { width, height } = output.thumbnail.getSize()
+      const at = 4 * (Math.floor(height * 0.7) * width + Math.floor(width / 2))
+      const [blue, green, red] = output.thumbnail
+        .toBitmap()
+        .subarray(at, at + 3)
+      return red > 160 && green < 90
+        ? 'video'
+        : red < 55 && blue < 75
+          ? 'cover'
+          : 'other'
+    }
+    async function expectOutput(state) {
+      let seen
+      for (let i = 0; i < 25; i++) {
+        seen = await center()
+        if (seen === state) return
+        await wait(150)
+      }
+      throw Error(`Live output: expected ${state}, saw ${seen}`)
+    }
+    await expectOutput('video')
+    await click('shield')
+    await expectOutput('cover')
+    await js('document.querySelector(".empty button").click()')
+    await until('document.querySelector(".review button")')
+    await wait(500)
+    await expectOutput('cover')
+    await js('document.querySelector(".review button").click()')
+    await expectOutput('video')
+    window.destroy()
+    await expectOutput('cover')
+    await click('record')
+    await until('document.body.innerText.includes("Live output closed")')
+    await expectOutput('missing')
+    console.log(
+      'Live output passed: video, cover, private review, resume, source loss',
+    )
+  }
+
+  async function verifyCrashRecovery() {
+    const window = await createTarget(490, 310)
+    await pickTarget()
+    await record('record')
+    await wait(800)
+    const reloaded = new Promise((resolve) =>
+      wc.once('did-finish-load', resolve),
+    )
+    wc.forcefullyCrashRenderer()
+    await reloaded
+    await until('document.body.innerText.includes("Native guard online")')
+    await until('document.body.innerText.includes("Your preview is private")')
+    window.destroy()
+    const { status, stderr } = spawnSync(
+      ffmpeg,
+      ['-v', 'error', '-i', file, '-f', 'null', '-'],
+      { encoding: 'utf8', windowsHide: true },
+    )
+    if (status !== 0 || stderr)
+      throw Error('Crash left a broken file: ' + stderr)
+    fs.unlinkSync(file)
+    console.log('Crash recovery passed: file finalized, dashboard covered')
+  }
+
+  /** Plays a quiet tone and checks that covering also silences the file. */
+  async function verifySound() {
+    const window = await createTarget(490, 310)
+    await window.webContents.executeJavaScript(
+      `(()=>{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain()
+        g.gain.value=0.02;o.connect(g).connect(a.destination);o.start()
+        return a.resume()})()`,
+      true,
+    )
+    await pickTarget()
+    await configure(720, 30, 4)
+    await click('video-audio')
+    await record('record')
+    await wait(1200)
+    await shieldReviewResume()
+    await wait(1200)
+    await click('record')
+    await until('document.body.innerText.includes("Recording saved")')
+    await click('video-audio')
+    window.destroy()
+    const { stderr } = spawnSync(
+      ffmpeg,
+      [
+        '-hide_banner',
+        '-i',
+        file,
+        '-af',
+        'silencedetect=n=-60dB:d=0.4',
+        '-f',
+        'null',
+        '-',
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    )
+    const silences = [...stderr.matchAll(/silence_duration: ([\d.]+)/g)].map(
+      (match) => Number(match[1]),
+    )
+    const [, minutes, seconds] = /Duration: \d+:(\d+):([\d.]+)/.exec(stderr)
+    const length = Number(minutes) * 60 + Number(seconds)
+    console.log('App sound', { length, silences })
+    if (!/Audio: aac/.test(stderr)) throw Error('No audio track')
+    if (!silences.some((duration) => duration > 0.8))
+      throw Error('Sound was not muted while covered')
+    if (silences.reduce((sum, duration) => sum + duration, 0) > length - 1.5)
+      throw Error('App sound is missing')
+    fs.unlinkSync(file)
+  }
+
   const target = await createTarget(490, 310)
   async function pickTarget() {
     await js('document.querySelector(".source").click()')
@@ -200,15 +340,17 @@ export default async function smoke({
     }
 
     await until(
-      'document.querySelectorAll(".list button").length===' +
+      'document.querySelectorAll(".list .remove").length===' +
         count +
         '&&!document.querySelector("#record").disabled',
     )
   }
   async function removeNative(index, count) {
-    await js('document.querySelectorAll(".list button")[' + index + '].click()')
+    await js(
+      'document.querySelectorAll(".list .remove")[' + index + '].click()',
+    )
     await until(
-      'document.querySelectorAll(".list button").length===' +
+      'document.querySelectorAll(".list .remove").length===' +
         count +
         '&&!document.querySelector("#record").disabled',
     )
@@ -384,6 +526,9 @@ export default async function smoke({
     'document.querySelector(".source").innerText.includes("Select a window")',
   )
   console.log('Synthetic window capture and loss passed')
+  await verifyLiveOutput()
+  await verifySound()
+  await verifyCrashRecovery()
   const portrait = await createTarget(360, 580)
   await pickTarget()
   await configure(720, 30, 4)

@@ -7,5 +7,6 @@ endfunction()
 
 vopi_test(GateTest gate.test.cpp)
 vopi_test(SettingsTest settings.test.cpp)
+vopi_test(SamplesTest samples.test.cpp)
 vopi_test(MaskGeometryTest masks.test.cpp)
-install(TARGETS GateTest SettingsTest MaskGeometryTest RUNTIME DESTINATION .)
+install(TARGETS GateTest SettingsTest SamplesTest MaskGeometryTest RUNTIME DESTINATION .)

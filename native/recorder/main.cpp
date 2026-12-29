@@ -1,6 +1,8 @@
 #define _WIN32_WINNT 0x0A00
 #include "receiver.hpp"
 #include "direct.hpp"
+#include "audio.hpp"
+#include "live.hpp"
 #include <memory>
 #include <mmsystem.h>
 #include <chrono>
@@ -15,21 +17,64 @@ static void send(const char *type, Id session = 0, Id seq = 0) {
     std::fflush(stdout);
 }
 
+static FrameStore storeFor(const std::wstring &codec) {
+    if (codec == L"amf_gpu")
+        return FrameStore::videoEncoder;
+    return codec == L"live" ? FrameStore::gpu : FrameStore::cpu;
+}
+
 struct Recorder {
+    const std::wstring codec;
     Receiver gpu;
     Encoder encoder;
     std::unique_ptr<DirectEncoder> direct;
-    Recorder(bool useGPU, VideoSettings settings) : gpu(useGPU, settings), encoder(settings) {
-        if (useGPU) {
+    std::unique_ptr<LiveOutput> live;
+    std::unique_ptr<AppAudio> sound;
+    std::unique_ptr<AudioPipe> soundPipe;
+    Samples samples;
+    Recorder(const std::wstring &name, VideoSettings settings)
+        : codec(name), gpu(storeFor(name), settings), encoder(settings) {
+        if (codec == L"amf_gpu") {
             direct = std::make_unique<DirectEncoder>(gpu, encoder);
             direct->start();
         }
     }
+    void start(const wchar_t *exe, const wchar_t *path, HWND audioSource = nullptr) {
+        if (codec == L"live") {
+            live = std::make_unique<LiveOutput>(gpu);
+            live->start();
+            return;
+        }
+        if (audioSource) {
+            sound = std::make_unique<AppAudio>();
+            sound->start(audioSource);
+            soundPipe = std::make_unique<AudioPipe>();
+            soundPipe->start();
+        }
+        encoder.start(exe, path, codec, soundPipe ? soundPipe->name : L"");
+    }
     void write(bool approved) {
+        if (live)
+            return live->write(approved);
+        if (soundPipe) {
+            // Sound follows exactly the same approval as the picture.
+            sound->poll(samples);
+            soundPipe->write(samples.take(Samples::rate / gpu.config.fps, approved));
+        }
         if (direct)
             direct->write(approved);
         else
             encoder.write(approved ? gpu.picture.data() : gpu.cover.data());
+    }
+    bool finish() {
+        if (live)
+            return true;
+        if (direct)
+            direct->finish();
+        encoder.closeInput();
+        if (soundPipe)
+            soundPipe->finish();
+        return encoder.finish();
     }
     Id session{}, seq{}, pulse{}, fresh{}, requested{};
     bool armed{}, valid{}, waiting{}, quit{};
@@ -119,19 +164,19 @@ struct Recorder {
                 throw std::runtime_error("protocol");
         }
     }
-    bool run(const wchar_t *exe, const wchar_t *path, const wchar_t *codec) {
+    bool run(const wchar_t *exe, const wchar_t *path, HWND audioSource) {
         if (GetFileType(input) != FILE_TYPE_PIPE)
             return false;
         SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(GetStdHandle(STD_OUTPUT_HANDLE), HANDLE_FLAG_INHERIT, 0);
-        encoder.start(exe, path, codec);
+        start(exe, path, audioSource);
         write(false);
         send("READY");
         const auto start = Clock::now();
         Id tick = 1, frames = 0, covers = 0;
         while (!quit) {
             drain();
-            if (quit)
+            if (quit || (live && live->closed()))
                 break;
             expire();
             const auto deadline =
@@ -152,52 +197,62 @@ struct Recorder {
             ++frames;
             ++tick;
         }
-        if (direct)
-            direct->finish();
-        const bool ok = encoder.finish();
+        const bool ok = finish();
         if (ok)
             send("DONE", frames, covers);
         return ok;
     }
 };
 
+// VopiRecorder <ffmpeg> <file> <codec> [height fps mbps [audio window]]
+// VopiRecorder <ffmpeg> --probe <codec> [height fps mbps]
+// The codec "live" shows the output in a window and ignores the first two.
 int wmain(int argc, wchar_t **argv) {
     VideoSettings settings;
-    if (argc != 3 && argc != 4 && argc != 7)
+    if (argc != 4 && argc != 7 && argc != 8)
         return 1;
-    if (argc == 7 && !settings.parse(argv[4], argv[5], argv[6]))
+    if (argc >= 7 && !settings.parse(argv[4], argv[5], argv[6]))
         return 1;
-    if (argc >= 4 && std::wstring(argv[2]) == L"--probe") {
-        try {
-            if (std::wstring(argv[3]) == L"amf_gpu") {
-                Recorder test(true, settings);
-                test.encoder.start(argv[1], nullptr, argv[3]);
-                for (int i = 0; i < 5; ++i)
-                    test.write(false);
-                test.direct->finish();
-                return test.encoder.finish() ? 0 : 1;
-            }
-            Encoder probe(settings);
-            probe.start(argv[1], nullptr, argv[3]);
-            std::vector<uint32_t> black(settings.width * settings.height, 0xff000000);
-            for (int i = 0; i < 5; ++i)
-                probe.write(black.data());
-            return probe.finish() ? 0 : 1;
-        } catch (...) {
+    HWND audioSource{};
+    if (argc == 8) {
+        wchar_t *end{};
+        audioSource =
+            reinterpret_cast<HWND>(static_cast<UINT_PTR>(std::wcstoull(argv[7], &end, 10)));
+        if (*end || !audioSource)
             return 1;
-        }
     }
+    const std::wstring codec = argv[3];
+    const bool probe = std::wstring(argv[2]) == L"--probe";
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     timeBeginPeriod(1);
     int status = 1;
     try {
-        Recorder recorder(argc >= 4 && std::wstring(argv[3]) == L"amf_gpu", settings);
-        if (recorder.run(argv[1], argv[2], argc >= 4 ? argv[3] : L"vp8"))
-            status = 0;
+        if (probe && codec != L"amf_gpu") {
+            // Probe FFmpeg encoders without needing a Direct3D device.
+            Encoder encoder(settings);
+            encoder.start(argv[1], nullptr, codec);
+            const std::vector<uint32_t> black(settings.width * settings.height, 0xff000000);
+            for (int i = 0; i < 5; ++i)
+                encoder.write(black.data());
+            status = encoder.finish() ? 0 : 1;
+        } else {
+            Recorder recorder(codec, settings);
+            if (probe) {
+                recorder.start(argv[1], nullptr);
+                for (int i = 0; i < 5; ++i)
+                    recorder.write(false);
+                status = recorder.finish() ? 0 : 1;
+            } else if (recorder.run(argv[1], argv[2], audioSource))
+                status = 0;
+        }
     } catch (HRESULT hr) {
-        send("ERROR", static_cast<DWORD>(hr));
+        if (!probe)
+            send("ERROR", static_cast<DWORD>(hr));
     } catch (...) {
-        send("ERROR");
+        if (!probe)
+            send("ERROR");
     }
     timeEndPeriod(1);
+    CoUninitialize();
     return status;
 }

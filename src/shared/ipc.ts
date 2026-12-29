@@ -1,4 +1,4 @@
-import type { Mask, VideoSettings } from './schemas'
+import type { Mask, OutputTarget, VideoSettings } from './schemas'
 
 export interface GuardStatus {
   online: boolean
@@ -7,8 +7,12 @@ export interface GuardStatus {
 
 export interface RecordingInfo {
   encoder: string
-  format: 'MP4' | 'WebM'
+  format: 'MP4' | 'WebM' | 'Live window'
 }
+
+export type UpdateResult =
+  | { status: 'current' | 'unavailable' | 'failed' }
+  | { status: 'downloaded'; version: string }
 
 /** Why the main process latched the cover. */
 export type CoverReason =
@@ -30,12 +34,17 @@ export interface IpcRequests {
   pulse: { args: [session: number]; result: void }
   frame: { args: [session: number, sequence: number]; result: boolean }
   begin: {
-    args: [native: boolean, settings: VideoSettings]
+    args: [native: boolean, settings: VideoSettings, target: OutputTarget]
     /** Null when the user cancels the save dialog. */
     result: RecordingInfo | null
   }
   write: { args: [data: ArrayBuffer]; result: void }
   finish: { args: []; result: boolean }
+  /** Shows the last finished recording in its folder. */
+  reveal: { args: []; result: boolean }
+  /** Moves the last finished recording to the recycle bin. */
+  discard: { args: []; result: boolean }
+  update: { args: []; result: UpdateResult }
 }
 export type IpcChannel = keyof IpcRequests
 
@@ -57,9 +66,16 @@ export interface ShieldApi {
   arm(session: number): Promise<boolean>
   pulse(session: number): Promise<void>
   frame(session: number, sequence: number): Promise<boolean>
-  begin(native: boolean, settings: VideoSettings): Promise<RecordingInfo | null>
+  begin(
+    native: boolean,
+    settings: VideoSettings,
+    target: OutputTarget,
+  ): Promise<RecordingInfo | null>
   write(data: ArrayBuffer): Promise<void>
   finish(): Promise<boolean>
+  reveal(): Promise<boolean>
+  discard(): Promise<boolean>
+  update(): Promise<UpdateResult>
   onLoss(listener: () => void): () => void
   onCover(listener: (reason: CoverReason, session: number) => void): () => void
 }

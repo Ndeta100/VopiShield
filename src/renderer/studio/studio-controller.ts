@@ -7,11 +7,13 @@ import {
 import {
   DEFAULT_VIDEO_SETTINGS,
   type Mask,
+  type OutputTarget,
   type VideoSettings,
 } from '../../shared/schemas'
 import { box, drawCover, drawPractice, paint, type Point } from '../lib/frames'
 import { loadSettings, saveSettings } from '../lib/settings-storage'
 import { DemoRecorder } from './demo-recorder'
+import { adjust, grab, MIN_MASK_SIZE, nudge, type Grip } from './mask-geometry'
 
 /**
  * idle: no source. loading: waiting for the first frame. preview: approved
@@ -28,12 +30,16 @@ export interface StudioState {
   native: boolean
   masks: readonly Mask[]
   drawing: boolean
+  /** Index of the mask being edited. */
+  selected: number | null
   /** A GPU mask update is in flight. */
   applying: boolean
   online: boolean
   shortcut: boolean
   settings: VideoSettings
   info: RecordingInfo | null
+  /** A finished file can be shown or deleted. */
+  saved: boolean
   seconds: number
   notice: string
 }
@@ -45,11 +51,13 @@ export const INITIAL_STATE: StudioState = {
   native: false,
   masks: [],
   drawing: false,
+  selected: null,
   applying: false,
   online: false,
   shortcut: false,
   settings: DEFAULT_VIDEO_SETTINGS,
   info: null,
+  saved: false,
   seconds: 0,
   notice: '',
 }
@@ -64,8 +72,12 @@ export interface StudioEnvironment {
 const FRAME_INTERVAL_MS = 1000 / 30
 const PULSE_INTERVAL_MS = 50
 const CLOCK_INTERVAL_MS = 500
-const MIN_MASK_SIZE = 5
 
+const UPDATE_NOTICES = {
+  current: 'You have the latest version.',
+  unavailable: 'Updates are only available in the installed app, while idle.',
+  failed: 'Could not check for updates. Try again later.',
+}
 const SAVED = 'Recording saved to your chosen file.'
 const INTERRUPTED = 'Recording interrupted. The file may be incomplete.'
 
@@ -107,7 +119,7 @@ export class StudioController {
   #inflight: object | null = null
   #resuming = false
   #edit: object | null = null
-  #drag: { start: Point; end: Point } | null = null
+  #drag: { start: Point; end: Point; grip: Grip | null } | null = null
   #demo: DemoRecorder | null = null
 
   #deadline: Timer | undefined
@@ -230,14 +242,17 @@ export class StudioController {
 
   toggleDrawing(): void {
     this.#drag = null
-    this.#set({ drawing: !this.#state.drawing })
+    this.#set({ drawing: !this.#state.drawing, selected: null })
   }
 
   /** Returns true when the pointer should be captured. */
   startMask(point: Point): boolean {
     const { drawing, mode, phase } = this.#state
-    if (!drawing || mode !== 'preview' || phase !== 'idle') return false
-    this.#drag = { start: point, end: point }
+    if (mode !== 'preview' || phase !== 'idle' || this.#edit) return false
+    const grip = drawing ? null : grab(this.#state.masks, point)
+    if (!drawing) this.#set({ selected: grip?.index ?? null })
+    if (!drawing && !grip) return false
+    this.#drag = { start: point, end: point, grip }
     return true
   }
 
@@ -251,24 +266,47 @@ export class StudioController {
 
   async finishMask(point: Point): Promise<void> {
     if (!this.#drag) return
-    const mask = box(this.#drag.start, point)
+    const { start, grip } = this.#drag
     this.#drag = null
+    if (grip) {
+      const moved = Math.hypot(point.x - start.x, point.y - start.y)
+      if (moved >= 1)
+        await this.#replaceMask(grip.index, adjust(grip, start, point))
+      return
+    }
+    const mask = box(start, point)
     if (mask.w >= MIN_MASK_SIZE && mask.h >= MIN_MASK_SIZE)
       await this.#applyMasks([...this.#state.masks, mask])
   }
 
+  selectMask(index: number): void {
+    if (this.#state.masks[index]) this.#set({ selected: index })
+  }
+
+  /** Moves or resizes a mask from the keyboard. */
+  async nudgeMask(
+    index: number,
+    dx: number,
+    dy: number,
+    resize: boolean,
+  ): Promise<void> {
+    const mask = this.#state.masks[index]
+    if (mask) await this.#replaceMask(index, nudge(mask, dx, dy, resize))
+  }
+
   removeMask(index: number): Promise<void> {
+    this.#set({ selected: null })
     return this.#applyMasks(this.#state.masks.filter((_, i) => i !== index))
   }
 
-  async startRecording(): Promise<void> {
+  async startRecording(target: OutputTarget = 'file'): Promise<void> {
     const { mode, phase, drawing, native, settings } = this.#state
     if (this.#edit || mode !== 'preview' || phase !== 'idle' || drawing) return
-    this.#set({ notice: '', phase: 'starting' })
+    this.#set({ notice: '', phase: 'starting', saved: false, selected: null })
     const epoch = this.#epoch
     let info: RecordingInfo | null = null
     try {
-      info = await this.#api.begin(native, settings)
+      info = await this.#api.begin(native, settings, target)
       if (!info) return this.#set({ phase: 'idle' })
       // The user may have covered the source while the save dialog was open.
       if (epoch !== this.#epoch || !(await this.#arm()))
@@ -284,7 +322,10 @@ export class StudioController {
       this.#set({
         info: null,
         phase: 'idle',
-        notice: 'Could not start. Choose a new filename and check the preview.',
+        notice:
+          target === 'live'
+            ? 'Could not open the live window. Check the preview and try again.'
+            : 'Could not start. Choose a new filename and check the preview.',
       })
     }
   }
@@ -300,6 +341,31 @@ export class StudioController {
     this.#finished(await this.#api.finish().catch(() => false))
   }
 
+  async revealRecording(): Promise<void> {
+    if (!(await this.#api.reveal().catch(() => false)))
+      this.notify('The recording is no longer available.')
+  }
+
+  async discardRecording(): Promise<void> {
+    const ok = await this.#api.discard().catch(() => false)
+    if (ok)
+      this.#set({ saved: false, notice: 'Recording moved to the recycle bin.' })
+    else
+      this.notify('Could not delete the recording. It may be open elsewhere.')
+  }
+
+  async checkForUpdate(): Promise<void> {
+    this.notify('Checking for updates…')
+    const result = await this.#api
+      .update()
+      .catch(() => ({ status: 'failed' }) as const)
+    this.notify(
+      result.status === 'downloaded'
+        ? `Version ${result.version} will be installed when you exit.`
+        : UPDATE_NOTICES[result.status],
+    )
+  }
+
   #set(patch: Partial<StudioState>): void {
     this.#state = { ...this.#state, ...patch }
     for (const listener of this.#listeners) listener()
@@ -310,11 +376,19 @@ export class StudioController {
   }
 
   #finished(ok: boolean): void {
+    const live = this.#state.info?.format === 'Live window'
     this.#set({
       info: null,
+      saved: !live,
       phase: 'idle',
       seconds: 0,
-      notice: ok ? SAVED : INTERRUPTED,
+      notice: live
+        ? ok
+          ? 'Live output closed.'
+          : 'Live output stopped unexpectedly. Nothing more is shown.'
+        : ok
+          ? SAVED
+          : INTERRUPTED,
     })
   }
 
@@ -342,6 +416,7 @@ export class StudioController {
       native: false,
       masks: [],
       drawing: false,
+      selected: null,
       applying: false,
       sourceName: '',
     })
@@ -366,7 +441,7 @@ export class StudioController {
           this.hide('Frame timeout. Review the window before resuming.')
         break
       case 'recorder':
-        this.hide('Native recorder stopped. The file may be incomplete.')
+        this.hide('Output stopped.')
         void this.stopRecording()
         break
       case 'offline':
@@ -387,7 +462,7 @@ export class StudioController {
     native = false,
   ): Promise<void> {
     this.#reset()
-    this.#set({ notice: '', mode: 'loading' })
+    this.#set({ notice: '', saved: false, mode: 'loading' })
     const epoch = this.#epoch
     try {
       const source = await open()
@@ -443,6 +518,12 @@ export class StudioController {
       }, PULSE_INTERVAL_MS)
     }
     return true
+  }
+
+  #replaceMask(index: number, mask: Mask): Promise<void> {
+    return this.#applyMasks(
+      this.#state.masks.map((old, i) => (i === index ? mask : old)),
+    )
   }
 
   async #applyMasks(masks: readonly Mask[]): Promise<void> {
@@ -514,8 +595,9 @@ export class StudioController {
       paint(context, source, masks)
       if (mode === 'preview' && phase !== 'idle' && this.#demo?.active)
         this.#publishDemo()
-      if (this.#drag) {
-        const { x, y, w, h } = box(this.#drag.start, this.#drag.end)
+      const outline = this.#outline()
+      if (outline) {
+        const { x, y, w, h } = outline
         context.strokeStyle = '#00db99'
         context.lineWidth = 4
         context.strokeRect(x, y, w, h)
@@ -523,6 +605,18 @@ export class StudioController {
     } catch {
       this.#lost()
     }
+  }
+
+  /** The mask being drawn, dragged or selected. Only shown in the preview. */
+  #outline(): Mask | null {
+    if (this.#drag) {
+      const { start, end, grip } = this.#drag
+      return grip ? adjust(grip, start, end) : box(start, end)
+    }
+    const { selected, masks, phase } = this.#state
+    return selected !== null && phase === 'idle'
+      ? (masks[selected] ?? null)
+      : null
   }
 
   /** The practice slide is the only source recorded from a canvas. */

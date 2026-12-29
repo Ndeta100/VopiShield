@@ -244,7 +244,6 @@ dialog > button {
   max-height: 140px;
   overflow: auto;
 }
-.list button,
 dialog > button {
   margin-top: 8px;
 }
@@ -340,4 +339,43 @@ dialog p {
 .video-options select:focus-visible {
   border-color: var(--mint);
   outline-color: var(--mint);
+}
+
+.mask {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.mask .select[aria-pressed='true'] {
+  border-color: var(--mint);
+}
+.mask .remove {
+  width: auto;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 15px;
+}
+.notice p,
+header [role='status'] {
+  margin-top: 0;
+}
+.notice button {
+  padding: 7px 12px;
+}
+.link {
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: underline;
+}
+.video-options input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 8px 0;
+  accent-color: var(--mint);
 }

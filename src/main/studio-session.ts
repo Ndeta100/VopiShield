@@ -1,9 +1,9 @@
 import type { CoverReason, RecordingInfo } from '../shared/ipc'
-import type { Mask, VideoSettings } from '../shared/schemas'
+import type { Mask, OutputTarget, VideoSettings } from '../shared/schemas'
 import type { OutputSlot, WindowCapture } from './capture/window-capture'
 import type { GuardClient } from './guard/guard-client'
 import type { DemoFile } from './recording/demo-file'
-import { ENCODER_NAMES, type Codec } from './recording/encoding'
+import { ENCODER_NAMES, type Codec, type Sink } from './recording/encoding'
 import type { NativeRecorder } from './recording/native-recorder'
 
 /** Everything with a side effect, so the approval rules can be unit tested. */
@@ -11,9 +11,10 @@ export interface StudioDependencies {
   guard: Pick<GuardClient, 'request' | 'status'>
   startCapture(hwnd: number, id: number, onLoss: () => void): WindowCapture
   startRecorder(options: {
-    destination: string
-    codec: Codec
+    destination: string | null
+    codec: Sink
     settings: VideoSettings
+    audioWindow?: number
     requestFrame(session: number, sequence: number): Promise<OutputSlot | null>
     onFault(reason: CoverReason, session: number): void
   }): NativeRecorder
@@ -42,10 +43,12 @@ interface Route {
 export class StudioSession {
   readonly #deps: StudioDependencies
   #capture: WindowCapture | null = null
-  #windowId: string | null = null
+  #windowId: number | null = null
   #route: Route | null = null
   #recorder: NativeRecorder | null = null
   #demoFile: DemoFile | null = null
+  #destination: string | null = null
+  #lastFile: string | null = null
 
   constructor(deps: StudioDependencies) {
     this.#deps = deps
@@ -78,7 +81,7 @@ export class StudioSession {
   select(hwnd: number, id: number): boolean {
     if (this.recording || !this.#deps.guard.status.online) return false
     this.disconnect()
-    this.#windowId = String(hwnd)
+    this.#windowId = hwnd
     this.#capture = this.#deps.startCapture(hwnd, id, () => {
       this.disconnect()
       void this.#deps.guard.request('C')
@@ -103,9 +106,9 @@ export class StudioSession {
     this.revoke()
     const source = this.#capture
     if (demo === (source !== null)) return null
-    const id = demo ? '0' : this.#windowId
+    const id = demo ? 0 : this.#windowId
     if (id === null) return null
-    const reply = await this.#deps.guard.request('P ' + id)
+    const reply = await this.#deps.guard.request(`P ${id}`)
     if (reply?.type !== 'PREVIEW' || source !== this.#capture) return null
     this.#route = { session: reply.value, source, armed: false }
     return reply.value
@@ -146,10 +149,15 @@ export class StudioSession {
   async begin(
     native: boolean,
     settings: VideoSettings,
+    target: OutputTarget = 'file',
   ): Promise<RecordingInfo | null> {
     const source = this.#capture
     if (this.recording || native !== (source !== null))
       throw new Error('Already recording')
+    if (target === 'live') {
+      if (!native) throw new Error('Live output needs a window')
+      return this.#beginNative(null, 'live', settings)
+    }
     const destination = await this.#deps.chooseDestination(native)
     if (!destination) return null
     const codec = native
@@ -161,6 +169,7 @@ export class StudioSession {
     if (codec) return this.#beginNative(destination, codec, settings)
     if (!/\.webm$/i.test(destination)) throw new Error('Choose a WebM file')
     this.#demoFile = this.#deps.openDemoFile(destination)
+    this.#destination = destination
     return { encoder: 'Chromium · VP8', format: 'WebM' }
   }
 
@@ -176,10 +185,21 @@ export class StudioSession {
       const recorder = this.#recorder
       const ok = await recorder.stop()
       if (this.#recorder === recorder) this.#recorder = null
+      this.#rememberFile()
       return ok
     }
     this.#closeDemoFile()
+    this.#rememberFile()
     return true
+  }
+
+  /** The last finished file. The dashboard can act on it but never name it. */
+  get lastFile(): string | null {
+    return this.recording ? null : this.#lastFile
+  }
+
+  forgetLastFile(): void {
+    this.#lastFile = null
   }
 
   /** Test hook: see WindowCapture.pausePreview. */
@@ -188,14 +208,17 @@ export class StudioSession {
   }
 
   async #beginNative(
-    destination: string,
-    codec: Codec,
+    destination: string | null,
+    codec: Sink,
     settings: VideoSettings,
   ): Promise<RecordingInfo> {
     const recorder = this.#deps.startRecorder({
       destination,
       codec,
       settings,
+      ...(settings.audio && codec !== 'live' && this.#windowId !== null
+        ? { audioWindow: this.#windowId }
+        : {}),
       requestFrame: (session, sequence) =>
         this.#requestSlot(session, sequence, settings.height),
       onFault: (reason, session) => this.fault(reason, session),
@@ -206,6 +229,9 @@ export class StudioSession {
       await recorder.stop()
       throw new Error('Native recorder unavailable')
     }
+    this.#destination = destination
+    if (codec === 'live')
+      return { encoder: 'Protected GPU output', format: 'Live window' }
     return {
       encoder: ENCODER_NAMES[codec],
       format: codec === 'vp8' ? 'WebM' : 'MP4',
@@ -246,6 +272,11 @@ export class StudioSession {
       return null
     }
     return slot
+  }
+
+  #rememberFile(): void {
+    if (this.#destination) this.#lastFile = this.#destination
+    this.#destination = null
   }
 
   #closeDemoFile(): void {

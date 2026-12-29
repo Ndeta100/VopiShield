@@ -1,6 +1,6 @@
 # VopiShield · standalone Windows alpha
 
-Select a window, draw opaque privacy masks and record a silent 1280 × 720 MP4 or WebM file locally. OBS and Vopicast are optional future integrations. This build requires Windows and Node.js with npm.
+Select a window, draw opaque privacy masks, then record it locally or share it through OBS, Zoom, Teams or Discord. If anything stalls, crashes or changes size, the output goes dark until you review it. This build requires Windows and Node.js with npm.
 
 ## Start
 
@@ -11,6 +11,20 @@ Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture mo
 3. Choose **Record video**, select a new filename and wait for **Starting** to change to the recording timer. Existing files are never overwritten.
 4. Use **Shield now** or **Ctrl + Shift + F9** when registered. This sends a cover to this recording only. **Review window** shows a private preview while output remains covered. **Resume recording** resumes the protected feed.
 5. Press **Stop recording** and wait for confirmation before exiting. Play back your file before sharing it.
+
+## Share it live
+
+1. Choose a window and draw your masks.
+2. Select **Go live**. A window named **VopiShield Live Output** opens.
+3. In OBS add a **Window Capture** of it. In Zoom, Teams or Discord share that window, never the whole screen.
+
+**Shield now** and every automatic cover apply to the live window as well. Closing VopiShield closes it. The live window carries no sound: use your streaming app's own audio settings. Recording and live output run one at a time.
+
+## Masks and sound
+
+- Drag a mask to move it, or its edge to resize it. With the keyboard, select it in the list and use the arrow keys, with **Shift** to resize.
+- **App sound** records only the selected app and is muted while the shield is on. It needs Windows 11. Browsers play every tab through one app, so other tabs can be heard.
+- After saving, use **Show in folder** or **Delete recording**.
 
 ## Limits
 
@@ -36,7 +50,7 @@ GPU direct keeps uncompressed video in GPU memory through masking, color convers
 
 The recorder receives a dedicated 1280 × 720 frame with your masks applied. The window keeps its aspect ratio, with black bars where needed. The recorder stays covered during **Review window** until you select **Resume recording**.
 
-This output is internal to the local recorder. OBS, Vopicast and meeting apps cannot select it as a camera or video source yet.
+Other apps receive this output through the live window. It is not a virtual camera yet.
 
 ## Native guard
 

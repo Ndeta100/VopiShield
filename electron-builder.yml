@@ -9,6 +9,7 @@ files:
   - dist/preload/**
   - dist/renderer/**
   - package.json
+  - resources/icon.png
   - '!node_modules/**'
 extraResources:
   - from: build
@@ -32,6 +33,7 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
 win:
+  icon: resources/icon.png
   target:
     - target: nsis
       arch: x64
@@ -39,3 +41,8 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+publish:
+  provider: github
+  owner: Ndeta100
+  repo: VopiShield
+  releaseType: draft

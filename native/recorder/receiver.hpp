@@ -7,6 +7,9 @@
 #include <cstring>
 #include <string>
 
+// Where approved frames stay until the clock needs them.
+enum class FrameStore { cpu, gpu, videoEncoder };
+
 struct Receiver {
     using Pixel = uint32_t;
     const VideoSettings config;
@@ -18,12 +21,13 @@ struct Receiver {
     wgc::ComPtr<ID3D11Texture2D> staging;
     wgc::ComPtr<ID3D11Texture2D> snapshot, shield;
     wgc::ComPtr<ID3D11Query> fence;
-    Receiver(bool direct, VideoSettings settings)
+    Receiver(FrameStore store, VideoSettings settings)
         : config(settings), width(settings.width), height(settings.height) {
         wgc::ComPtr<ID3D11Device> base;
         wgc::check(D3D11CreateDevice(
             nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | (direct ? D3D11_CREATE_DEVICE_VIDEO_SUPPORT : 0),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT |
+                (store == FrameStore::videoEncoder ? D3D11_CREATE_DEVICE_VIDEO_SUPPORT : 0),
             nullptr, 0, D3D11_SDK_VERSION, base.GetAddressOf(), nullptr, context.GetAddressOf()));
         wgc::check(base.As(&device));
         D3D11_TEXTURE2D_DESC desc{};
@@ -31,7 +35,7 @@ struct Receiver {
         desc.Height = height;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.SampleDesc.Count = desc.MipLevels = desc.ArraySize = 1;
-        if (direct) {
+        if (store != FrameStore::cpu) {
             desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
             wgc::check(device->CreateTexture2D(&desc, nullptr, snapshot.GetAddressOf()));
             wgc::check(device->CreateTexture2D(&desc, nullptr, shield.GetAddressOf()));
