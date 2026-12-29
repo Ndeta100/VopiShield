@@ -40,12 +40,26 @@ This output is internal to the local recorder. OBS, Vopicast and meeting apps ca
 
 ## Native guard
 
-Check for **Native guard online** in the header. Each masked snapshot needs a fresh approval from the [C++ Windows helper](native/engine/README.md). Window invalidation, a guard timeout or the emergency shortcut revokes approval. Review before resuming. If the helper exits, stop the recording and restart VopiShield. There is no unguarded recording fallback.
+Check for **Native guard online** in the header. Each masked snapshot needs a fresh approval from the [C++ Windows helper](native/guard/README.md). Window invalidation, a guard timeout or the emergency shortcut revokes approval. Review before resuming. If the helper exits, stop the recording and restart VopiShield. There is no unguarded recording fallback.
 
 ## Implementation and plans
 
-Electron hosts the [Next.js dashboard](app/page.jsx) and capture worker. The [native recorder](native/recorder/README.md) schedules window frames and passes them to a local FFmpeg process. Only the demo uses MediaRecorder. No account is required.
+Electron hosts a [React dashboard](src/renderer/App.tsx) and capture worker. The [native recorder](native/recorder/README.md) schedules window frames and passes them to a local FFmpeg process. Only the demo uses MediaRecorder. No account is required.
 
-- [Roadmap](PROJECT_PLAN.md) and [product design](docs/product.md)
-- [Planned C++ architecture](docs/architecture.md) and [proposed protocol](contracts/README.md)
+```
+src/main        Electron main: approval rules, capture, recording, IPC
+src/preload     The only bridge between the dashboard and main
+src/renderer    React dashboard, sandboxed and offline
+src/shared      IPC contract, payload schemas and limits
+native/         C++20 guard, capture module, recorder and their tests
+tests/          Unit, native protocol and end-to-end tests
+docs/           Architecture, roadmap, testing, release and proposals
+```
+
+- [Roadmap](docs/roadmap.md) and [product design](docs/product.md)
+- [Architecture](docs/architecture.md) and [proposed studio protocol](docs/proposals/studio-protocol.md)
 - [Testing](docs/testing.md), [privacy rules](SECURITY.md) and [release checklist](docs/release.md)
+
+## License
+
+[GPL-3.0-or-later](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md).

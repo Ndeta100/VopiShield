@@ -1,0 +1,11 @@
+function(vopi_test name source)
+  add_executable(${name} ${source})
+  target_include_directories(${name} PRIVATE ..)
+  target_link_libraries(${name} PRIVATE vopi_options)
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+vopi_test(GateTest gate.test.cpp)
+vopi_test(SettingsTest settings.test.cpp)
+vopi_test(MaskGeometryTest masks.test.cpp)
+install(TARGETS GateTest SettingsTest MaskGeometryTest RUNTIME DESTINATION .)

@@ -13,7 +13,7 @@ if exist build\VopiCapture.node goto ui
 call npm run build:native
 if errorlevel 1 goto failed
 :ui
-if not exist out\index.html (
+if not exist dist\main\index.js (
   call npm run build
   if errorlevel 1 goto failed
 )

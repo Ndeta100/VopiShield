@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Enforced in builds. The dev server needs inline scripts for refresh. -->
+    <meta http-equiv="Content-Security-Policy" content="%VOPI_CSP%" />
+    <title>VopiShield</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Inert home for raw window frames. See src/preload/index.ts. -->
+    <template id="wgc"><canvas width="0" height="0"></canvas></template>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

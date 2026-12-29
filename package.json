@@ -3,23 +3,56 @@
   "version": "0.1.0",
   "private": true,
   "description": "Standalone window privacy and recording for Windows",
-  "main": "desktop/main.cjs",
-  "scripts": {
-    "build:native": "cmake -S native/engine -B build/cmake -A x64 && cmake --build build/cmake --config Release && cmake --install build/cmake --config Release --prefix build",
-    "build": "next build --webpack",
-    "start": "electron .",
-    "test": "node --test tests/*.test.mjs",
-    "smoke": "electron . --shield-test"
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "main": "dist/main/index.js",
+  "engines": {
+    "node": ">=22.12.0"
   },
-  "dependencies": {
-    "ffmpeg-static": "5.3.0",
-    "lucide-react": "1.96.0",
-    "next": "16.5.3",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "build:native": "cmake -S native -B build/cmake -A x64 && cmake --build build/cmake --config Release && ctest --test-dir build/cmake -C Release --output-on-failure && cmake --install build/cmake --config Release --prefix build",
+    "start": "electron .",
+    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:native": "vitest run --project native",
+    "smoke": "electron . --shield-test",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:unit",
+    "package": "npm run build && electron-builder --win --publish never"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
     "electron": "45.8.2",
-    "node-api-headers": "1.9.0"
+    "electron-builder": "26.18.0",
+    "electron-log": "5.5.0",
+    "electron-vite": "6.0.0",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "ffmpeg-static": "5.3.0",
+    "lucide-react": "1.96.0",
+    "node-api-headers": "1.9.0",
+    "prettier": "3.10.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.79.0",
+    "vite": "8.4.6",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "8.2.3"
+    }
   }
 }

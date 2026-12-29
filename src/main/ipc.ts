@@ -1,0 +1,77 @@
+import { ipcMain, type BrowserWindow } from 'electron'
+import { z } from 'zod'
+import type { IpcChannel, IpcEvents, IpcRequests } from '../shared/ipc'
+import { idSchema, masksSchema, videoSettingsSchema } from '../shared/schemas'
+import type { GuardClient } from './guard/guard-client'
+import type { StudioSession } from './studio-session'
+import type { WindowPicker } from './window-picker'
+
+/** Every payload is validated here, before any handler runs. */
+const payloads = {
+  windows: z.tuple([]),
+  select: z.tuple([z.int().nonnegative(), idSchema]),
+  disconnect: z.tuple([]),
+  masks: z.tuple([idSchema, idSchema.max(0xffffffff), masksSchema]),
+  status: z.tuple([]),
+  cover: z.tuple([]),
+  preview: z.tuple([z.boolean()]),
+  arm: z.tuple([idSchema]),
+  pulse: z.tuple([idSchema]),
+  frame: z.tuple([idSchema, idSchema]),
+  begin: z.tuple([z.boolean(), videoSettingsSchema]),
+  write: z.tuple([z.instanceof(ArrayBuffer)]),
+  finish: z.tuple([]),
+} satisfies { [C in IpcChannel]: z.ZodType<IpcRequests[C]['args']> }
+
+type Handlers = {
+  [C in IpcChannel]: (
+    ...args: IpcRequests[C]['args']
+  ) => IpcRequests[C]['result'] | Promise<IpcRequests[C]['result']>
+}
+
+export function registerIpc(
+  window: BrowserWindow,
+  studio: StudioSession,
+  guard: GuardClient,
+  picker: WindowPicker,
+): void {
+  const handlers: Handlers = {
+    windows: () => picker.list(window.getMediaSourceId()),
+    select: (index, id) => {
+      const handle = picker.take(index)
+      return handle !== null && studio.select(handle, id)
+    },
+    disconnect: () => studio.disconnect(),
+    masks: (id, revision, masks) => studio.updateMasks(id, revision, masks),
+    status: () => guard.status,
+    cover: () => studio.cover(),
+    preview: (demo) => studio.preview(demo),
+    arm: (session) => studio.arm(session),
+    pulse: (session) => studio.pulse(session),
+    frame: (session, sequence) => studio.approveDemoFrame(session, sequence),
+    begin: (native, settings) => studio.begin(native, settings),
+    write: (data) => studio.write(data),
+    finish: () => studio.finish(),
+  }
+
+  function register<C extends IpcChannel>(channel: C) {
+    const schema = payloads[channel] as unknown as z.ZodType<
+      IpcRequests[C]['args']
+    >
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      if (event.senderFrame !== window.webContents.mainFrame)
+        throw new Error('Unexpected sender')
+      return handlers[channel](...schema.parse(args))
+    })
+  }
+  for (const channel of Object.keys(payloads)) register(channel as IpcChannel)
+}
+
+export function sendEvent<E extends keyof IpcEvents>(
+  window: BrowserWindow,
+  event: E,
+  ...args: IpcEvents[E]
+): void {
+  if (!window.isDestroyed() && !window.webContents.isDestroyed())
+    window.webContents.send(event, ...args)
+}

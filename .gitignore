@@ -1,13 +1,19 @@
+# Dependencies and generated output
 node_modules/
-.next/
-out/
 dist/
 build/
+release/
+coverage/
+*.tsbuildinfo
+
+# Tools and editors
 .vs/
 *.user
 *.log
-*.dmp
+
+# Never commit secrets, dumps or recordings
 .env*
 *.pfx
 *.key
+*.dmp
 recordings/

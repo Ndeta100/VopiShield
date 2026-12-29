@@ -1,0 +1,158 @@
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { app, dialog, type BrowserWindow } from 'electron'
+import type { CaptureWorkerData } from './capture/messages'
+import createCaptureWorker from './capture/capture-worker?nodeWorker'
+import { startWindowCapture } from './capture/window-capture'
+import { launchGuard, type GuardClient } from './guard/guard-client'
+import { registerIpc, sendEvent } from './ipc'
+import { logger } from './logger'
+import { nativePaths } from './paths'
+import { openDemoFile } from './recording/demo-file'
+import { createProbe, selectEncoder } from './recording/encoding'
+import { launchRecorder } from './recording/native-recorder'
+import { StudioSession } from './studio-session'
+import { createMainWindow, loadDashboard } from './window'
+import { WindowPicker } from './window-picker'
+
+// Neither the smoke test nor a dev server can be enabled in a shipped build.
+const smokeTest = !app.isPackaged && process.argv.includes('--shield-test')
+const devServer = app.isPackaged
+  ? undefined
+  : process.env['ELECTRON_RENDERER_URL']
+const smokeDirectory = smokeTest
+  ? mkdtempSync(join(app.getPath('temp'), 'vopishield-smoke-'))
+  : null
+// Keep tests away from the user's settings and from a running copy of the app.
+if (smokeDirectory) app.setPath('userData', join(smokeDirectory, 'profile'))
+
+let window: BrowserWindow | null = null
+let guard: GuardClient | null = null
+let studio: StudioSession | null = null
+
+async function chooseDestination(
+  parent: BrowserWindow,
+  native: boolean,
+): Promise<string | null> {
+  const extension = native ? 'mp4' : 'webm'
+  if (smokeDirectory) return join(smokeDirectory, `sample.${extension}`)
+  const webm = { name: 'WebM video (CPU)', extensions: ['webm'] }
+  const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+    title: 'Save a new video file',
+    defaultPath: join(
+      app.getPath('videos'),
+      `VopiShield-${Date.now()}.${extension}`,
+    ),
+    filters: native
+      ? [{ name: 'MP4 video (H.264)', extensions: ['mp4'] }, webm]
+      : [webm],
+  })
+  return canceled || !filePath ? null : filePath
+}
+
+function createStudio(
+  parent: BrowserWindow,
+  guardClient: GuardClient,
+): StudioSession {
+  const paths = nativePaths()
+  return new StudioSession({
+    guard: guardClient,
+    openDemoFile,
+    chooseDestination: (native) => chooseDestination(parent, native),
+    selectEncoder: (destination, settings) =>
+      selectEncoder(
+        destination,
+        createProbe(paths.recorder, paths.ffmpeg, settings),
+      ),
+    startCapture: (hwnd, id, onLoss) => {
+      const workerData: CaptureWorkerData = { hwnd, addon: paths.capture }
+      const worker = createCaptureWorker({ workerData })
+      return startWindowCapture(worker, parent.webContents, id, onLoss)
+    },
+    startRecorder: (options) => {
+      logger.info('Recording with', options.codec, options.settings)
+      return launchRecorder({
+        ...options,
+        binary: paths.recorder,
+        ffmpeg: paths.ffmpeg,
+      })
+    },
+    notifyCover: (reason, session) =>
+      sendEvent(parent, 'cover', reason, session),
+    notifyCaptureLost: (id) => sendEvent(parent, 'capture-lost', id),
+  })
+}
+
+function confirmClose(parent: BrowserWindow, session: StudioSession): void {
+  parent.on('close', (event) => {
+    if (!session.recording || smokeTest) return
+    const choice = dialog.showMessageBoxSync(parent, {
+      message:
+        'Recording in progress. Stop recording before closing to finish the video.',
+      buttons: ['Keep recording', 'Exit anyway'],
+    })
+    if (choice === 0) event.preventDefault()
+  })
+}
+
+async function start(): Promise<void> {
+  await app.whenReady()
+  const main = createMainWindow(devServer)
+  window = main
+
+  // A guard fault can arrive before the session exists: nothing to cover yet.
+  const guardClient = launchGuard(nativePaths().guard, (reason, session) => {
+    logger.warn('Guard event:', reason)
+    studio?.fault(reason, session)
+  })
+  guard = guardClient
+  const session = createStudio(main, guardClient)
+  studio = session
+
+  main.webContents.on('render-process-gone', (_event, { reason }) => {
+    logger.error('Renderer stopped:', reason)
+    session.disconnect()
+    void session.finish()
+  })
+  main.webContents.on('destroyed', () => session.disconnect())
+  confirmClose(main, session)
+  registerIpc(main, session, guardClient, new WindowPicker())
+
+  await guardClient.request('C')
+  await loadDashboard(main, devServer)
+
+  if (smokeDirectory) {
+    const script = join(app.getAppPath(), 'tests/e2e/smoke.mjs')
+    const { default: run } = (await import(pathToFileURL(script).href)) as {
+      default: (context: object) => Promise<void>
+    }
+    await run({
+      window: main,
+      guard: guardClient,
+      directory: smokeDirectory,
+      ffmpeg: nativePaths().ffmpeg,
+      pausePreview: (paused: boolean) => session.pausePreview(paused),
+    })
+  }
+}
+
+// A second copy could not register the emergency shortcut.
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => {
+    if (window?.isMinimized()) window.restore()
+    window?.focus()
+  })
+  app.on('window-all-closed', () => app.quit())
+  app.on('will-quit', () => {
+    // The recorder finalizes its file by itself once its input pipe closes.
+    void studio?.finish()
+    guard?.close()
+  })
+  start().catch((error: unknown) => {
+    logger.error(error)
+    app.exit(1)
+  })
+} else {
+  app.quit()
+}

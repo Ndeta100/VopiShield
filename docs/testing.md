@@ -2,17 +2,17 @@
 
 Use synthetic windows with moving frame IDs and a unique fake secret on a second desktop window. Save an independent receiver recording and inspect each frame around transitions. Repeat with a fake secret inside a masked area. Record exact timestamps for the trigger, cover acknowledgment and first covered frame.
 
-| Scenario | Required observation |
-| --- | --- |
-| Start, reconnect or restore saved settings | Local cover until fresh approval |
-| Switch apps with a private window behind the game | No desktop pixels appear |
-| Close game and reopen another window with the same title | Cover remains until new approval |
-| Trigger shortcut with dashboard minimized | Cover appears and pending frames are discarded |
-| Resize a masked window or change display scaling | Cover until mask placement is reviewed |
-| Kill engine, stall frames or reset GPU | Receiver covers on fault or deadline and stays covered |
-| Deliver a delayed approval or stale frame | No old video reappears |
-| Change scene, save replay or record vertical output | Protected regions remain hidden in every new frame |
-| Speak during video cover | Audio behavior matches the displayed scope |
+| Scenario                                                 | Required observation                                   |
+| -------------------------------------------------------- | ------------------------------------------------------ |
+| Start, reconnect or restore saved settings               | Local cover until fresh approval                       |
+| Switch apps with a private window behind the game        | No desktop pixels appear                               |
+| Close game and reopen another window with the same title | Cover remains until new approval                       |
+| Trigger shortcut with dashboard minimized                | Cover appears and pending frames are discarded         |
+| Resize a masked window or change display scaling         | Cover until mask placement is reviewed                 |
+| Kill engine, stall frames or reset GPU                   | Receiver covers on fault or deadline and stays covered |
+| Deliver a delayed approval or stale frame                | No old video reappears                                 |
+| Change scene, save replay or record vertical output      | Protected regions remain hidden in every new frame     |
+| Speak during video cover                                 | Audio behavior matches the displayed scope             |
 
 Run at 1080p30 and 1080p60 on available AMD, Intel and NVIDIA hardware. Report untested combinations. Include an extended session, repeated interruption cycles and a clean install.
 

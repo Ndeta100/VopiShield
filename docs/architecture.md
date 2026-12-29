@@ -1,10 +1,10 @@
 # Planned native architecture and failure handling
 
-The standalone alpha uses the [native admission guard](../native/engine/README.md) with [Windows Graphics Capture](../native/capture/README.md), native D3D11 masking, a [dedicated GPU recording output](../native/capture/output.hpp) and a [native recorder](../native/recorder/README.md) with local cover and FFmpeg encoding. The local renderer receives the selected window with the current fixed masks applied. With no masks it sees the whole selected window. The recorder receives its own approved output frames. The remaining sections describe the target design for independent receivers.
+The standalone alpha uses the [native admission guard](../native/guard/README.md) with [Windows Graphics Capture](../native/capture/README.md), native D3D11 masking, a [dedicated GPU recording output](../native/capture/output.hpp) and a [native recorder](../native/recorder/README.md) with local cover and FFmpeg encoding. The local renderer receives the selected window with the current fixed masks applied. With no masks it sees the whole selected window. The recorder receives its own approved output frames. The remaining sections describe the target design for independent receivers.
 
 ## Control path
 
-The Next.js static export runs inside an isolated Electron renderer. A narrow preload bridge sends typed actions to Electron main. Main validates the sender and payload, then talks to the native engine and recorder over private child process pipes. Keep the renderer sandboxed with Node integration disabled. The engine owns the global shortcut so it can cover output while the UI is unresponsive.
+The React dashboard runs inside an isolated Electron renderer with a strict content security policy. A narrow preload bridge sends typed actions to Electron main. Main validates the sender and payload, then talks to the native engine and recorder over private child process pipes. Keep the renderer sandboxed with Node integration disabled. The engine owns the global shortcut so it can cover output while the UI is unresponsive.
 
 ## Frame path
 

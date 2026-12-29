@@ -1,0 +1,32 @@
+export interface Ticket {
+  session: number
+  sequence: number
+}
+
+export interface CaptureWorkerData {
+  hwnd: number
+  addon: string
+}
+
+export type ToWorker =
+  | { type: 'stop' }
+  /** The preview texture reached the renderer: poll for the next one. */
+  | { type: 'sent' }
+  | { type: 'pause-preview'; paused: boolean }
+  | { type: 'output'; ticket: Ticket; height: number; revision: number }
+  | { type: 'masks'; data: Uint8Array }
+  | { type: 'release'; slot: number }
+
+interface Texture {
+  width: number
+  height: number
+  slot: number
+  revision: number
+}
+
+export type FromWorker =
+  /** The driver answered a poll but the window has not changed. */
+  | { type: 'healthy' }
+  | { type: 'denied'; ticket: Ticket }
+  | ({ type: 'preview'; handle: Uint8Array } & Texture)
+  | ({ type: 'output'; ticket: Ticket; name: string } & Texture)

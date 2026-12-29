@@ -1,0 +1,41 @@
+appId: app.vopishield.desktop
+productName: VopiShield
+directories:
+  output: release
+  buildResources: resources
+# Everything the app needs is bundled into dist, so no node_modules ship.
+files:
+  - dist/main/**
+  - dist/preload/**
+  - dist/renderer/**
+  - package.json
+  - '!node_modules/**'
+extraResources:
+  - from: build
+    to: native
+    filter:
+      - VopiShieldGuard.exe
+      - VopiRecorder.exe
+      - VopiCapture.node
+  # GPL-3.0-or-later, like VopiShield itself. See docs/release.md.
+  - from: node_modules/ffmpeg-static
+    to: native
+    filter:
+      - ffmpeg.exe
+      - ffmpeg.exe.LICENSE
+      - ffmpeg.exe.README
+asar: true
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+win:
+  target:
+    - target: nsis
+      arch: x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

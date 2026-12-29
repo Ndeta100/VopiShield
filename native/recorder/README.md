@@ -18,7 +18,7 @@ The D3D11 video processor converts the selected texture from BGRA to NV12. Each 
 
 The recorder drains AMF before finalizing and requires a packet per submitted frame. Failure during encoding stops the recording. The fallback paths retain CPU readback.
 
-The [AMF headers](amf/core/Factory.h) are a subset of [AMD AMF v1.4.35](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/tree/v1.4.35/amf/public/include) with the original notices. No AMD driver DLL is bundled.
+The [AMF headers](../third_party/amf/core/Factory.h) are a subset of [AMD AMF v1.4.35](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/tree/v1.4.35/amf/public/include) with the original notices. No AMD driver DLL is bundled.
 
 ## Encoder selection
 
@@ -41,7 +41,8 @@ Electron main still brokers approvals and runs the capture worker. The preview c
 Run npm ci and npm run build:native on Windows from the project root. For a MinGW-w64 cross-build with an existing build directory use
 
 ```sh
-x86_64-w64-mingw32-g++-posix -std=c++20 -Wall -Wextra -Werror -O2 -static -s -municode -isystem native/recorder/amf native/recorder/main.cpp -o build/VopiRecorder.exe -ld3d11 -ldxgi -lwinmm -lole32
+cd native
+cmake --preset mingw && cmake --build --preset mingw && cmake --install ../build/cmake-mingw --prefix ../build
 ```
 
 On Windows run npm test, npm run build and npm run smoke. The direct test runs when the AMD probe passes and checks decoded frame count including the initial cover. The controller test blocks for 1.2 seconds and decodes the resulting frames. The desktop tests check changing window pixels during paused preview, masks, manual review, renderer freeze and guard loss. Check the FFmpeg binary and its distribution terms before shipping.

@@ -1,0 +1,555 @@
+import type { CoverReason, RecordingInfo, ShieldApi } from '../../shared/ipc'
+import {
+  APPROVAL_TIMEOUT_MS,
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+} from '../../shared/limits'
+import {
+  DEFAULT_VIDEO_SETTINGS,
+  type Mask,
+  type VideoSettings,
+} from '../../shared/schemas'
+import { box, drawCover, drawPractice, paint, type Point } from '../lib/frames'
+import { loadSettings, saveSettings } from '../lib/settings-storage'
+import { DemoRecorder } from './demo-recorder'
+
+/**
+ * idle: no source. loading: waiting for the first frame. preview: approved
+ * for output. covered: shield on. review: private preview, output covered.
+ */
+export type Mode = 'idle' | 'loading' | 'preview' | 'covered' | 'review'
+export type RecordPhase =
+  'idle' | 'starting' | 'warming' | 'recording' | 'saving'
+
+export interface StudioState {
+  mode: Mode
+  phase: RecordPhase
+  sourceName: string
+  native: boolean
+  masks: readonly Mask[]
+  drawing: boolean
+  /** A GPU mask update is in flight. */
+  applying: boolean
+  online: boolean
+  shortcut: boolean
+  settings: VideoSettings
+  info: RecordingInfo | null
+  seconds: number
+  notice: string
+}
+
+export const INITIAL_STATE: StudioState = {
+  mode: 'idle',
+  phase: 'idle',
+  sourceName: '',
+  native: false,
+  masks: [],
+  drawing: false,
+  applying: false,
+  online: false,
+  shortcut: false,
+  settings: DEFAULT_VIDEO_SETTINGS,
+  info: null,
+  seconds: 0,
+  notice: '',
+}
+
+/** DOM access, injected so the approval logic can be tested without one. */
+export interface StudioEnvironment {
+  createCanvas(): HTMLCanvasElement
+  /** Holds the latest window frame, drawn by the preload script. */
+  nativeSurface(): HTMLCanvasElement | null
+}
+
+const FRAME_INTERVAL_MS = 1000 / 30
+const PULSE_INTERVAL_MS = 50
+const CLOCK_INTERVAL_MS = 500
+const MIN_MASK_SIZE = 5
+
+const SAVED = 'Recording saved to your chosen file.'
+const INTERRUPTED = 'Recording interrupted. The file may be incomplete.'
+
+type Timer = ReturnType<typeof setInterval>
+
+function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('Canvas unavailable')
+  return context
+}
+
+/**
+ * Drives the dashboard. Output starts covered and every interruption covers it
+ * again until the user reviews the source.
+ *
+ * Each interruption increments #epoch. Async work remembers the epoch it
+ * started in and gives up when it has changed, so a late reply can never
+ * reopen output.
+ */
+export class StudioController {
+  readonly #api: ShieldApi
+  readonly #environment: StudioEnvironment
+  readonly #listeners = new Set<() => void>()
+  #state: StudioState = INITIAL_STATE
+
+  #preview: HTMLCanvasElement | null = null
+  /** The demo recorder films #output. Snapshots wait in #pending. */
+  #output!: HTMLCanvasElement
+  #pending!: HTMLCanvasElement
+  #source: HTMLCanvasElement | null = null
+  #sourceWidth = 0
+  #sourceHeight = 0
+
+  #epoch = 0
+  #session: number | null = null
+  #retired = 0
+  #armed = false
+  #sequence = 0
+  #inflight: object | null = null
+  #resuming = false
+  #edit: object | null = null
+  #drag: { start: Point; end: Point } | null = null
+  #demo: DemoRecorder | null = null
+
+  #deadline: Timer | undefined
+  #pulse: Timer | undefined
+  #renderTimer: Timer | undefined
+  #coverTimer: Timer | undefined
+  #clock: Timer | undefined
+
+  constructor(api: ShieldApi, environment: StudioEnvironment) {
+    this.#api = api
+    this.#environment = environment
+  }
+
+  readonly getSnapshot = (): StudioState => this.#state
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  /** Connects the visible canvas. Returns a cleanup function. */
+  mount(preview: HTMLCanvasElement): () => void {
+    this.#preview = preview
+    this.#output = this.#environment.createCanvas()
+    this.#pending = this.#environment.createCanvas()
+    for (const canvas of [this.#output, this.#pending]) {
+      canvas.width = CANVAS_WIDTH
+      canvas.height = CANVAS_HEIGHT
+    }
+    drawCover(context2d(this.#output))
+    this.#set({ settings: loadSettings() })
+    this.#api.status().then(
+      ({ online, shortcut }) => this.#set({ online, shortcut }),
+      () => this.#set({ online: false, shortcut: false }),
+    )
+    const offLoss = this.#api.onLoss(() => {
+      if (this.#state.mode !== 'loading') this.#lost()
+    })
+    const offCover = this.#api.onCover((reason, session) =>
+      this.#onCover(reason, session),
+    )
+    return () => {
+      offLoss()
+      offCover()
+      this.#reset()
+    }
+  }
+
+  listWindows(): Promise<string[]> {
+    this.notify('')
+    return this.#api.windows()
+  }
+
+  notify(notice: string): void {
+    this.#set({ notice })
+  }
+
+  loadDemo(): Promise<void> {
+    return this.#load('Practice slide', () => {
+      const canvas = this.#environment.createCanvas()
+      canvas.width = CANVAS_WIDTH
+      canvas.height = CANVAS_HEIGHT
+      drawPractice(context2d(canvas))
+      return Promise.resolve(canvas)
+    })
+  }
+
+  loadWindow(index: number, name: string): Promise<void> {
+    return this.#load(
+      name,
+      async () =>
+        (await this.#api.select(index))
+          ? this.#environment.nativeSurface()
+          : null,
+      true,
+    )
+  }
+
+  disconnect(): void {
+    this.#reset()
+    this.notify('')
+  }
+
+  /** Covers this recording immediately. */
+  hide(notice = 'Shield on. Review the window before resuming.'): void {
+    this.#invalidate()
+    this.#drag = null
+    drawCover(context2d(this.#output))
+    this.#coverPreview()
+    if (this.#source) this.#set({ mode: 'covered', drawing: false })
+    else this.#reset()
+    this.notify(notice)
+  }
+
+  /** Shows a private preview while the output stays covered. */
+  async review(): Promise<void> {
+    if (!(await this.#prepare())) return
+    const recording = this.#state.info !== null
+    this.#set({ notice: '', mode: recording ? 'review' : 'preview' })
+    this.#render()
+  }
+
+  async resume(): Promise<void> {
+    if (this.#resuming) return
+    this.#resuming = true
+    try {
+      if (this.#state.info && !(await this.#arm())) return
+      this.#set({ notice: '', mode: 'preview' })
+      this.#render()
+    } finally {
+      this.#resuming = false
+    }
+  }
+
+  updateSettings(change: Partial<VideoSettings>): void {
+    if (this.#state.phase !== 'idle') return
+    const settings = { ...this.#state.settings, ...change }
+    this.#set({ settings })
+    saveSettings(settings)
+  }
+
+  toggleDrawing(): void {
+    this.#drag = null
+    this.#set({ drawing: !this.#state.drawing })
+  }
+
+  /** Returns true when the pointer should be captured. */
+  startMask(point: Point): boolean {
+    const { drawing, mode, phase } = this.#state
+    if (!drawing || mode !== 'preview' || phase !== 'idle') return false
+    this.#drag = { start: point, end: point }
+    return true
+  }
+
+  moveMask(point: Point): void {
+    if (this.#drag) this.#drag.end = point
+  }
+
+  cancelMask(): void {
+    this.#drag = null
+  }
+
+  async finishMask(point: Point): Promise<void> {
+    if (!this.#drag) return
+    const mask = box(this.#drag.start, point)
+    this.#drag = null
+    if (mask.w >= MIN_MASK_SIZE && mask.h >= MIN_MASK_SIZE)
+      await this.#applyMasks([...this.#state.masks, mask])
+  }
+
+  removeMask(index: number): Promise<void> {
+    return this.#applyMasks(this.#state.masks.filter((_, i) => i !== index))
+  }
+
+  async startRecording(): Promise<void> {
+    const { mode, phase, drawing, native, settings } = this.#state
+    if (this.#edit || mode !== 'preview' || phase !== 'idle' || drawing) return
+    this.#set({ notice: '', phase: 'starting' })
+    const epoch = this.#epoch
+    let info: RecordingInfo | null = null
+    try {
+      info = await this.#api.begin(native, settings)
+      if (!info) return this.#set({ phase: 'idle' })
+      // The user may have covered the source while the save dialog was open.
+      if (epoch !== this.#epoch || !(await this.#arm()))
+        throw new Error('Source changed')
+      drawCover(context2d(this.#output))
+      if (!native) this.#startDemo()
+      this.#set({ info, phase: native ? 'recording' : 'warming' })
+      this.#startClock()
+      this.#render()
+    } catch {
+      this.#invalidate()
+      if (info) await this.#api.finish().catch(() => false)
+      this.#set({
+        info: null,
+        phase: 'idle',
+        notice: 'Could not start. Choose a new filename and check the preview.',
+      })
+    }
+  }
+
+  async stopRecording(): Promise<void> {
+    const { info, phase } = this.#state
+    if (!info || phase === 'saving') return
+    this.#invalidate()
+    clearInterval(this.#clock)
+    this.#set({ phase: 'saving' })
+    // The demo reports back through onStopped once its last chunk is flushed.
+    if (this.#demo) return this.#demo.stop()
+    this.#finished(await this.#api.finish().catch(() => false))
+  }
+
+  #set(patch: Partial<StudioState>): void {
+    this.#state = { ...this.#state, ...patch }
+    for (const listener of this.#listeners) listener()
+  }
+
+  #coverPreview(): void {
+    if (this.#preview) drawCover(context2d(this.#preview))
+  }
+
+  #finished(ok: boolean): void {
+    this.#set({
+      info: null,
+      phase: 'idle',
+      seconds: 0,
+      notice: ok ? SAVED : INTERRUPTED,
+    })
+  }
+
+  /** Withdraws the approval here and in the main process. */
+  #invalidate(): void {
+    this.#epoch++
+    if (this.#session !== null) this.#retired = this.#session
+    this.#session = null
+    this.#armed = false
+    this.#inflight = null
+    clearTimeout(this.#deadline)
+    clearInterval(this.#pulse)
+    this.#api.cover().catch(() => {})
+  }
+
+  #reset(): void {
+    this.#invalidate()
+    clearInterval(this.#renderTimer)
+    this.#api.disconnect().catch(() => {})
+    this.#edit = null
+    this.#source = null
+    this.#drag = null
+    this.#set({
+      mode: 'idle',
+      native: false,
+      masks: [],
+      drawing: false,
+      applying: false,
+      sourceName: '',
+    })
+  }
+
+  #lost(): void {
+    this.hide(
+      'Window changed or stopped. Select it again and check your masks.',
+    )
+    this.#reset()
+  }
+
+  #onCover(reason: CoverReason, session: number): void {
+    // Window and timeout events may race the source ending and a new preview.
+    const stale = session <= this.#retired
+    switch (reason) {
+      case 'window':
+        if (!stale) this.#lost()
+        break
+      case 'timeout':
+        if (!stale)
+          this.hide('Frame timeout. Review the window before resuming.')
+        break
+      case 'recorder':
+        this.hide('Native recorder stopped. The file may be incomplete.')
+        void this.stopRecording()
+        break
+      case 'offline':
+        this.#set({ online: false, shortcut: false })
+        this.hide(
+          'Native guard offline. Stop the recording and restart VopiShield.',
+        )
+        break
+      case 'shortcut':
+      default:
+        this.hide()
+    }
+  }
+
+  async #load(
+    sourceName: string,
+    open: () => Promise<HTMLCanvasElement | null>,
+    native = false,
+  ): Promise<void> {
+    this.#reset()
+    this.#set({ notice: '', mode: 'loading' })
+    const epoch = this.#epoch
+    try {
+      const source = await open()
+      if (epoch !== this.#epoch) return
+      if (!source?.width || !source.height) throw new Error('No frame')
+      this.#source = source
+      this.#sourceWidth = source.width
+      this.#sourceHeight = source.height
+      this.#set({ native })
+      if (!(await this.#prepare())) return
+      this.#set({ sourceName, mode: 'preview' })
+      this.#render()
+      this.#renderTimer = setInterval(() => this.#render(), FRAME_INTERVAL_MS)
+    } catch {
+      if (epoch !== this.#epoch) return
+      this.#reset()
+      this.notify(
+        'Windows capture unavailable. Restore the window and select it again.',
+      )
+    }
+  }
+
+  /** Asks the guard for a new, unapproved session. */
+  async #prepare(): Promise<boolean> {
+    const epoch = this.#epoch
+    const session = await this.#api.preview(!this.#state.native)
+    if (this.#epoch !== epoch) return false
+    if (!session) {
+      this.#lost()
+      return false
+    }
+    this.#session = session
+    return true
+  }
+
+  async #arm(): Promise<boolean> {
+    const epoch = this.#epoch
+    if (this.#session === null && !(await this.#prepare())) return false
+    const session = this.#session
+    if (session === null) return false
+    const ok = await this.#api.arm(session)
+    if (epoch !== this.#epoch) return false
+    if (!ok) {
+      this.hide('Approval failed. Review the source again.')
+      return false
+    }
+    this.#sequence = 0
+    this.#armed = true
+    if (this.#state.native) {
+      clearInterval(this.#pulse)
+      this.#pulse = setInterval(() => {
+        this.#api.pulse(session).catch(() => this.hide())
+      }, PULSE_INTERVAL_MS)
+    }
+    return true
+  }
+
+  async #applyMasks(masks: readonly Mask[]): Promise<void> {
+    if (this.#edit || this.#state.info || this.#state.mode !== 'preview') return
+    this.#drag = null
+    this.#set({ drawing: false })
+    if (this.#state.native) {
+      const edit = {}
+      this.#edit = edit
+      this.#set({ applying: true })
+      this.#coverPreview()
+      const ok = await this.#api.setMasks([...masks]).catch(() => false)
+      if (this.#edit !== edit) return
+      this.#edit = null
+      this.#set({ applying: false })
+      if (!ok) {
+        this.#lost()
+        this.notify('GPU mask update failed. Select the window again.')
+        return
+      }
+    }
+    this.#set({ masks })
+    this.#render()
+  }
+
+  #startClock(): void {
+    const start = Date.now()
+    this.#clock = setInterval(
+      () => this.#set({ seconds: Math.floor((Date.now() - start) / 1000) }),
+      CLOCK_INTERVAL_MS,
+    )
+  }
+
+  #startDemo(): void {
+    this.#demo = new DemoRecorder(this.#output, {
+      write: (data) => this.#api.write(data),
+      onStarted: () => this.#set({ phase: 'recording' }),
+      onFailure: () => void this.stopRecording(),
+      onStopped: (ok) => void this.#finishDemo(ok),
+    })
+    // A canvas stream only emits changes, so keep repainting the cover.
+    this.#coverTimer = setInterval(() => {
+      if (this.#state.mode !== 'preview') drawCover(context2d(this.#output))
+    }, FRAME_INTERVAL_MS)
+  }
+
+  async #finishDemo(ok: boolean): Promise<void> {
+    this.#invalidate()
+    clearInterval(this.#clock)
+    clearInterval(this.#coverTimer)
+    const closed = await this.#api.finish().catch(() => false)
+    this.#demo = null
+    this.#finished(ok && closed)
+  }
+
+  #render(): void {
+    const { mode, native, masks, phase } = this.#state
+    const source = this.#source
+    if (this.#edit || !source || !this.#preview) return
+    if (mode !== 'preview' && mode !== 'review') return
+    if (
+      native &&
+      (source.width !== this.#sourceWidth ||
+        source.height !== this.#sourceHeight)
+    )
+      return this.#lost()
+    try {
+      const context = context2d(this.#preview)
+      paint(context, source, masks)
+      if (mode === 'preview' && phase !== 'idle' && this.#demo?.active)
+        this.#publishDemo()
+      if (this.#drag) {
+        const { x, y, w, h } = box(this.#drag.start, this.#drag.end)
+        context.strokeStyle = '#00db99'
+        context.lineWidth = 4
+        context.strokeRect(x, y, w, h)
+      }
+    } catch {
+      this.#lost()
+    }
+  }
+
+  /** The practice slide is the only source recorded from a canvas. */
+  #publishDemo(): void {
+    if (!this.#armed || this.#inflight || this.#session === null) return
+    const epoch = this.#epoch
+    const sequence = ++this.#sequence
+    const start = performance.now()
+    const ticket = {}
+    this.#inflight = ticket
+    context2d(this.#pending).drawImage(this.#preview!, 0, 0)
+    const timeout = () =>
+      this.hide('Guard response delayed. Review the window to resume.')
+    this.#deadline = setTimeout(timeout, APPROVAL_TIMEOUT_MS)
+    this.#api.frame(this.#session, sequence).then(
+      (ok) => {
+        if (this.#inflight !== ticket || epoch !== this.#epoch) return
+        clearTimeout(this.#deadline)
+        this.#inflight = null
+        if (!ok || performance.now() - start >= APPROVAL_TIMEOUT_MS)
+          return timeout()
+        if (this.#state.mode === 'preview' && this.#armed && this.#demo?.active)
+          context2d(this.#output).drawImage(this.#pending, 0, 0)
+      },
+      () => {
+        if (epoch === this.#epoch) timeout()
+      },
+    )
+  }
+}

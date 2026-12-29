@@ -7,7 +7,7 @@ VopiCapture.node runs on a worker thread in the Electron main process. It accept
 1. C++ binds the window and checks process and thread identity, visibility and minimization. A free-threaded Windows Graphics Capture pool supplies BGRA frames. Content-size or format changes invalidate the capture.
 2. Copy the frame to a private D3D11 texture. Clear a second private texture to opaque black and copy only unmasked regions into it. Copy this masked texture to a free preview slot. Wait for the GPU event query before returning a handle. Close the Windows capture frame after copying.
 3. The worker passes dimensions, a mask revision, a slot number and an NT handle to Electron main in the same process. Main imports the handle and transfers the texture to a sandboxed preload. Preview and output have separate pools of three slots each, with one request at a time per path. The worker reuses a slot after Electron releases all references.
-4. Preload draws into an inert template fragment outside the displayed page. Preload accepts only the active capture ID and mask revision. The canvas compositor reapplies the same black rectangles. Only the composited preview is displayed. The recording path requests a separate texture after [guard](../engine/README.md) approval.
+4. Preload draws into an inert template fragment outside the displayed page. Preload accepts only the active capture ID and mask revision. The canvas compositor reapplies the same black rectangles. Only the composited preview is displayed. The recording path requests a separate texture after [guard](../guard/README.md) approval.
 5. On disconnect, invalidate the receiver ID, clear the receiver canvas and close capture. Ignore late textures from the previous source. The display and recording are covered on source loss. Review masks after choosing a replacement.
 
 ## Mask edits
@@ -37,9 +37,8 @@ The renderer receives window textures with the current manual masks applied. Sen
 Run npm ci and npm run build:native from the root with Visual Studio C++ Build Tools, CMake and the Windows SDK installed. The build uses the pinned node-api-headers development dependency. For a Linux to Windows MinGW-w64 cross-build after installing the headers, use
 
 ```sh
-mkdir -p build
-x86_64-w64-mingw32-g++-posix -Inode_modules/node-api-headers/include -std=c++20 -Wall -Wextra -Werror -O2 -static -shared -s native/capture/addon.cpp -o build/VopiCapture.node -ld3d11 -ldxgi -lruntimeobject -luser32 -ld3dcompiler_47 -lole32
-x86_64-w64-mingw32-g++-posix -D_WIN32_WINNT=0x0A00 -std=c++20 -Wall -Wextra -Werror -O2 -static -s native/capture/masks.test.cpp -o build/MaskGeometryTest.exe
+cd native
+cmake --preset mingw && cmake --build --preset mingw && cmake --install ../build/cmake-mingw --prefix ../build
 ```
 
 On Windows run npm test, npm run build and npm run smoke. The tests use generated content. Test real games, fullscreen transitions, HDR and hybrid GPU systems separately.

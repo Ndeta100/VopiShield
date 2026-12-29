@@ -1,0 +1,28 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "msvc",
+      "displayName": "Visual Studio x64",
+      "binaryDir": "${sourceDir}/../build/cmake",
+      "architecture": "x64"
+    },
+    {
+      "name": "mingw",
+      "displayName": "MinGW-w64 cross-build from Linux",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../build/cmake-mingw",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_SYSTEM_NAME": "Windows",
+        "CMAKE_CXX_COMPILER": "x86_64-w64-mingw32-g++-posix",
+        "CMAKE_EXE_LINKER_FLAGS": "-s",
+        "CMAKE_MODULE_LINKER_FLAGS": "-s"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "msvc", "configurePreset": "msvc", "configuration": "Release" },
+    { "name": "mingw", "configurePreset": "mingw" }
+  ]
+}

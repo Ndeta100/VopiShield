@@ -15,13 +15,13 @@ A creator switches from a game to a private conversation. Their audience should 
 
 Use a restrained charcoal or light neutral canvas, blue accents, generous spacing and a large 16:9 preview. Keep the emergency action visible without scrolling. Reserve animation for state changes and respect reduced motion. Pair color with text and icons. Support keyboard navigation, visible focus and high contrast.
 
-| Screen | Primary controls | Important detail |
-| --- | --- | --- |
-| Dashboard | Choose window, Shield now, Resume sharing | Separate requested state from receiver-confirmed state |
-| Masks | Draw, resize, remove, preview | Warn when dimensions change and pause until reviewed |
-| Rehearsal | Start local test, replay, delete | Show exactly which outputs were checked |
-| Settings | Shortcut, appearance, start minimized | Explain conflicts and never auto-share |
-| Tray | Shield now, open dashboard, exit | Keep emergency control available with the window closed |
+| Screen    | Primary controls                          | Important detail                                        |
+| --------- | ----------------------------------------- | ------------------------------------------------------- |
+| Dashboard | Choose window, Shield now, Resume sharing | Separate requested state from receiver-confirmed state  |
+| Masks     | Draw, resize, remove, preview             | Warn when dimensions change and pause until reviewed    |
+| Rehearsal | Start local test, replay, delete          | Show exactly which outputs were checked                 |
+| Settings  | Shortcut, appearance, start minimized     | Explain conflicts and never auto-share                  |
+| Tray      | Shield now, open dashboard, exit          | Keep emergency control available with the window closed |
 
 ## Questions for a pilot
 

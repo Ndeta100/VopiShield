@@ -1,6 +1,9 @@
 # Release checklist
 
-- [ ] Resolve distribution license, third-party notices and product naming.
+- [x] License VopiShield under GPL-3.0-or-later.
+- [ ] Settle product naming.
+- [ ] Publish the FFmpeg source offer with each release. The bundled `ffmpeg-static` binary is GPL-3.0-or-later. H.264 can also need a patent license in some countries.
+- [ ] Add an application icon and publisher name.
 - [ ] Document supported Windows, GPU and studio versions and excluded configurations.
 - [ ] Pass the [verification matrix](testing.md) on every advertised combination.
 - [ ] Record measured cover latency, resource costs and remaining exposure limits.

@@ -1,0 +1,5 @@
+build/
+dist/
+release/
+native/
+package-lock.json

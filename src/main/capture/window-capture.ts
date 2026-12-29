@@ -1,0 +1,178 @@
+import { sharedTexture, type WebContents } from 'electron'
+import type { Worker } from 'node:worker_threads'
+import { APPROVAL_TIMEOUT_MS } from '../../shared/limits'
+import type { Mask } from '../../shared/schemas'
+import { logger } from '../logger'
+import { encodeMasks } from './mask-packet'
+import type { FromWorker, Ticket, ToWorker } from './messages'
+
+/** A texture leased to the recorder. Release it exactly once. */
+export interface OutputSlot {
+  name: string
+  release(): void
+}
+export interface WindowCapture {
+  stop(): void
+  /** Drops an outstanding output request. */
+  revoke(): void
+  output(
+    session: number,
+    sequence: number,
+    height: number,
+  ): Promise<OutputSlot | null>
+  update(id: number, revision: number, masks: Mask[]): boolean
+  /** Test hook: proves that recording does not depend on the preview. */
+  pausePreview(paused: boolean): void
+}
+
+const FIRST_FRAME_TIMEOUT_MS = 6000
+const HEARTBEAT_TIMEOUT_MS = 1250
+/** Slots 0-2 belong to the preview pool and 3-5 to the output pool. */
+const FIRST_OUTPUT_SLOT = 3
+
+export function startWindowCapture(
+  worker: Worker,
+  contents: WebContents,
+  id: number,
+  onLoss: () => void,
+): WindowCapture {
+  let stopped = false
+  let expected = 0
+  let heartbeat: NodeJS.Timeout | undefined
+  let pending: {
+    ticket: Ticket
+    height: number
+    resolve: (slot: OutputSlot | null) => void
+    timer: NodeJS.Timeout
+  } | null = null
+
+  const post = (message: ToWorker) => worker.postMessage(message)
+  const release = (slot: number) => {
+    if (!stopped) post({ type: 'release', slot })
+  }
+
+  function settle(slot: OutputSlot | null) {
+    if (!pending) return
+    const { resolve, timer } = pending
+    pending = null
+    clearTimeout(timer)
+    resolve(slot)
+  }
+  const revoke = () => settle(null)
+
+  function stop() {
+    if (stopped) return
+    stopped = true
+    revoke()
+    clearTimeout(deadline)
+    clearTimeout(heartbeat)
+    post({ type: 'stop' })
+  }
+  function fail(error: Error) {
+    if (stopped) return
+    stop()
+    logger.warn('Window capture stopped:', error.message)
+    onLoss()
+  }
+  const deadline = setTimeout(
+    () => fail(new Error('No first frame')),
+    FIRST_FRAME_TIMEOUT_MS,
+  )
+  const matches = (ticket: Ticket) =>
+    pending?.ticket.session === ticket.session &&
+    pending.ticket.sequence === ticket.sequence
+
+  function receiveOutput(message: Extract<FromWorker, { type: 'output' }>) {
+    const { ticket, width, height, slot, revision, name } = message
+    if (!pending || !matches(ticket)) return release(slot)
+    if (
+      revision !== expected ||
+      height !== pending.height ||
+      width !== (pending.height * 16) / 9 ||
+      slot < FIRST_OUTPUT_SLOT
+    ) {
+      revoke()
+      return release(slot)
+    }
+    settle({ name, release: () => release(slot) })
+  }
+
+  async function receivePreview(
+    message: Extract<FromWorker, { type: 'preview' }>,
+  ) {
+    const { width, height, slot, revision, handle } = message
+    if (revision !== expected || slot >= FIRST_OUTPUT_SLOT) {
+      release(slot)
+      return post({ type: 'sent' })
+    }
+    let texture: Electron.SharedTextureImported | undefined
+    try {
+      texture = sharedTexture.importSharedTexture({
+        textureInfo: {
+          pixelFormat: 'bgra',
+          codedSize: { width, height },
+          handle: { ntHandle: Buffer.from(handle) },
+        },
+        allReferencesReleased: () => release(slot),
+      })
+      await sharedTexture.sendSharedTexture(
+        { frame: contents.mainFrame, importedSharedTexture: texture },
+        id,
+        revision,
+      )
+      clearTimeout(deadline)
+      if (!stopped) post({ type: 'sent' })
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error('Texture transfer'))
+    } finally {
+      texture?.release()
+    }
+  }
+
+  worker.on('error', fail)
+  worker.on('exit', () => fail(new Error('Capture worker exited')))
+  worker.on('message', (message: FromWorker) => {
+    if (stopped) return
+    clearTimeout(heartbeat)
+    heartbeat = setTimeout(
+      () => fail(new Error('Capture worker timed out')),
+      HEARTBEAT_TIMEOUT_MS,
+    )
+    switch (message.type) {
+      case 'healthy':
+        break
+      case 'denied':
+        if (matches(message.ticket)) revoke()
+        break
+      case 'output':
+        receiveOutput(message)
+        break
+      case 'preview':
+        void receivePreview(message)
+        break
+    }
+  })
+
+  return {
+    stop,
+    revoke,
+    pausePreview: (paused) => post({ type: 'pause-preview', paused }),
+    output(session, sequence, height) {
+      if (stopped || pending) return Promise.resolve(null)
+      const ticket = { session, sequence }
+      return new Promise((resolve) => {
+        const timer = setTimeout(revoke, APPROVAL_TIMEOUT_MS)
+        pending = { ticket, height, resolve, timer }
+        post({ type: 'output', ticket, height, revision: expected })
+      })
+    },
+    update(source, revision, masks) {
+      if (stopped || source !== id || revision !== expected + 1) return false
+      const data = encodeMasks(revision, masks)
+      revoke()
+      expected = revision
+      post({ type: 'masks', data })
+      return true
+    },
+  }
+}

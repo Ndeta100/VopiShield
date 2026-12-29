@@ -1,0 +1,7 @@
+add_executable(VopiRecorder main.cpp direct.hpp encoder.hpp receiver.hpp settings.hpp)
+target_include_directories(VopiRecorder SYSTEM PRIVATE ../third_party/amf)
+target_link_libraries(VopiRecorder PRIVATE vopi_options d3d11 dxgi winmm ole32)
+if(MINGW)
+  target_link_options(VopiRecorder PRIVATE -municode)
+endif()
+install(TARGETS VopiRecorder RUNTIME DESTINATION .)
