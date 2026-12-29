@@ -108,12 +108,12 @@ inline bool ordinary(std::wstring_view value) {
                 return false;
             continue;
         }
-        const bool small = std::iswlower(c) != 0;
-        if (!small && lower)
+        const bool isLower = std::iswlower(c) != 0;
+        if (!isLower && lower)
             return false;
-        lower = lower || small;
+        lower = lower || isLower;
         // "OPenai" is not written like a word, "Startup" and "AI" are.
-        if (small && letters > 1 && std::iswupper(value[&c - &value[0] - 1]))
+        if (isLower && letters > 1 && std::iswupper(value[&c - &value[0] - 1]))
             return false;
         ++letters;
     }

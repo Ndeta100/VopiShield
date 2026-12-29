@@ -123,8 +123,8 @@ struct Capture {
             apply(next);
         rules = std::move(next);
     }
-    void apply(detect::Rules rules) {
-        if (!rules.emails && !rules.cards && !rules.keys && rules.words.empty()) {
+    void apply(detect::Rules wanted) {
+        if (!wanted.emails && !wanted.cards && !wanted.keys && wanted.words.empty()) {
             watch.reset();
             found.clear();
             hidden = 0;
@@ -132,9 +132,9 @@ struct Capture {
             incoming.hidden = 0;
             dirty = latest != nullptr;
         } else if (watch) {
-            watch->detector.setRules(std::move(rules));
+            watch->detector.setRules(std::move(wanted));
         } else {
-            watch = std::make_unique<Watch>(device.Get(), size, std::move(rules));
+            watch = std::make_unique<Watch>(device.Get(), size, std::move(wanted));
             // The newest picture is the one to check.
             if (waiting) {
                 latest = incoming.picture;
