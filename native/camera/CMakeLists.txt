@@ -11,6 +11,15 @@ set_target_properties(VopiCamera PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "$<1:${VOPI_CAMERA_DIR}>"
   LIBRARY_OUTPUT_DIRECTORY "$<1:${VOPI_CAMERA_DIR}>")
 
+# The same source must give the same file: setup compares contents, and a new
+# timestamp would ask every user for administrator approval again.
+if(MSVC)
+  target_compile_options(VopiCamera PRIVATE /Brepro)
+  target_link_options(VopiCamera PRIVATE /Brepro)
+elseif(MINGW)
+  target_link_options(VopiCamera PRIVATE -Wl,--no-insert-timestamp)
+endif()
+
 # The setup program embeds the library, so the administrator prompt covers
 # exactly the bytes that get installed.
 file(TO_CMAKE_PATH "${VOPI_CAMERA_DLL}" VOPI_CAMERA_RESOURCE)

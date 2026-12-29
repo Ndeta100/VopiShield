@@ -83,10 +83,10 @@ inline HRESULT createType(Size size, IMFMediaType **out) {
         /* May block, so never hold the lock here. */                                              \
         return target ? target->GetEvent(flags, event) : shutDown;                                 \
     }                                                                                              \
-    HRESULT STDMETHODCALLTYPE BeginGetEvent(IMFAsyncCallback *callback, IUnknown *state)           \
+    HRESULT STDMETHODCALLTYPE BeginGetEvent(IMFAsyncCallback *callback, IUnknown *context)         \
         override {                                                                                 \
         std::lock_guard hold(guard);                                                               \
-        return queue ? queue->BeginGetEvent(callback, state) : shutDown;                           \
+        return queue ? queue->BeginGetEvent(callback, context) : shutDown;                         \
     }                                                                                              \
     HRESULT STDMETHODCALLTYPE EndGetEvent(IMFAsyncResult *result, IMFMediaEvent **event)           \
         override {                                                                                 \
