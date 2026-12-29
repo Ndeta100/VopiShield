@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+dist/
+build/
+.vs/
+*.user
+*.log
+*.dmp
+.env*
+*.pfx
+*.key
+recordings/

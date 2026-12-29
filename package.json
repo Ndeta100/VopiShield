@@ -1,0 +1,25 @@
+{
+  "name": "vopishield",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone window privacy and recording for Windows",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build:native": "cmake -S native/engine -B build/cmake -A x64 && cmake --build build/cmake --config Release && cmake --install build/cmake --config Release --prefix build",
+    "build": "next build --webpack",
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs",
+    "smoke": "electron . --shield-test"
+  },
+  "dependencies": {
+    "ffmpeg-static": "5.3.0",
+    "lucide-react": "1.96.0",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "node-api-headers": "1.9.0"
+  }
+}

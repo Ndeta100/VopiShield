@@ -1,0 +1,51 @@
+# VopiShield · standalone Windows alpha
+
+Select a window, draw opaque privacy masks and record a silent 1280 × 720 MP4 or WebM file locally. OBS and Vopicast are optional future integrations. This build requires Windows and Node.js with npm.
+
+## Start
+
+Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture module and native recorder. It installs missing dependencies including FFmpeg and builds missing components. See [development setup](CONTRIBUTING.md) for the Windows build tools.
+
+1. Choose **Try demo** for a synthetic slide or **Choose window** for a Windows app.
+2. Select **Draw mask** and drag over a fixed area. Repeat as needed. Check the preview.
+3. Choose **Record video**, select a new filename and wait for **Starting** to change to the recording timer. Existing files are never overwritten.
+4. Use **Shield now** or **Ctrl + Shift + F9** when registered. This sends a cover to this recording only. **Review window** shows a private preview while output remains covered. **Resume recording** resumes the protected feed.
+5. Press **Stop recording** and wait for confirmation before exiting. Play back your file before sharing it.
+
+## Limits
+
+Use dummy information first. Masks stay at fixed coordinates. Scrolling, internal layout changes and in-window notifications can expose content outside a mask. Source loss or detected capture size change disconnects the preview and requests a cover. Stop the recording before selecting a replacement window.
+
+The native recorder keeps writing a dark cover when the interface stalls or approvals stop. Its watchdog targets 250 ms. GPU load, buffering and encoder delays can affect timing. Longer freezes can disconnect preview and require a new window selection. Crashes can leave partial files. The demo needs a responsive interface. Other apps’ screen shares remain unchanged.
+
+## Native window capture
+
+After **Choose window**, look for **Windows Graphics Capture** above the preview. The [C++ module](native/capture/README.md) captures the selected window only. Minimizing, resizing or closing it can disconnect the source. Restore it and select it again. Unsupported capture fails without switching to the desktop.
+
+## GPU privacy masks
+
+With a selected Windows app, **GPU privacy masks** applies up to 64 fixed black rectangles before the GPU texture enters the preview. Drag within six display pixels of an edge to snap to it. Edges are rounded outward and padded by a source pixel. The preview briefly covers itself during edits. Recording is available only after the updated frame arrives. Stop recording before changing masks.
+
+The demo slide uses the canvas path only. To test Direct3D, choose a real window containing dummy information. The initial local preview shows the selected content until you draw a mask.
+
+## Protected GPU output
+
+Window recordings default to H.264 MP4 at 30 fps. **Auto encoder** checks hardware with synthetic frames before recording. Look below the preview for **AMD AMF · GPU direct** during recording. If that path is unavailable, the recorder tries NVIDIA NVENC, AMD AMF, Intel Quick Sync and CPU · H.264 in order. Choose WebM in the save dialog for CPU · VP8. The demo uses WebM only.
+
+GPU direct keeps uncompressed video in GPU memory through masking, color conversion and H.264 encoding. Only compressed video goes to the MP4 writer. The other recording paths still transfer raw pixels through CPU memory. Game performance depends on the system and workload.
+
+The recorder receives a dedicated 1280 × 720 frame with your masks applied. The window keeps its aspect ratio, with black bars where needed. The recorder stays covered during **Review window** until you select **Resume recording**.
+
+This output is internal to the local recorder. OBS, Vopicast and meeting apps cannot select it as a camera or video source yet.
+
+## Native guard
+
+Check for **Native guard online** in the header. Each masked snapshot needs a fresh approval from the [C++ Windows helper](native/engine/README.md). Window invalidation, a guard timeout or the emergency shortcut revokes approval. Review before resuming. If the helper exits, stop the recording and restart VopiShield. There is no unguarded recording fallback.
+
+## Implementation and plans
+
+Electron hosts the [Next.js dashboard](app/page.jsx) and capture worker. The [native recorder](native/recorder/README.md) schedules window frames and passes them to a local FFmpeg process. Only the demo uses MediaRecorder. No account is required.
+
+- [Roadmap](PROJECT_PLAN.md) and [product design](docs/product.md)
+- [Planned C++ architecture](docs/architecture.md) and [proposed protocol](contracts/README.md)
+- [Testing](docs/testing.md), [privacy rules](SECURITY.md) and [release checklist](docs/release.md)

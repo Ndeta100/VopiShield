@@ -1,0 +1,416 @@
+const { app, BrowserWindow } = require('electron')
+const fs = require('node:fs')
+const path = require('node:path')
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+module.exports = async (win, file, guard, pausePreview) => {
+  const wc = win.webContents
+  const js = (code) => wc.executeJavaScript(code, true)
+  const click = (id) => js('document.getElementById("' + id + '").click()')
+  async function until(code) {
+    for (let i = 0; i < 80; i++) {
+      if (await js('Boolean(' + code + ')')) return
+      await wait(100)
+    }
+    throw Error(
+      'Timed out: ' +
+        code +
+        ' ' +
+        (await js('document.querySelector("p[role=status]").textContent')),
+    )
+  }
+  await until('window.shield && document.querySelector("#demo")')
+  await wait(600)
+  fs.writeFileSync(
+    path.join(__dirname, '../out/preview.png'),
+    (await wc.capturePage()).toPNG(),
+  )
+  await click('demo')
+  await until('!document.querySelector("#mask").disabled')
+  await click('mask')
+  await wait(150)
+  const pos = await js(
+    'document.querySelector("canvas").getBoundingClientRect().toJSON()',
+  )
+  for (const [type, x, y] of [
+    ['mouseDown', 100, 465],
+    ['mouseMove', 520, 570],
+    ['mouseUp', 520, 570],
+  ]) {
+    wc.sendInputEvent({
+      type,
+      button: 'left',
+      clickCount: 1,
+      x: Math.round(pos.x + (x * pos.width) / 1280),
+      y: Math.round(pos.y + (y * pos.height) / 720),
+    })
+    await wait(80)
+  }
+  await until('document.body.innerText.includes("Remove mask")')
+  await click('record')
+  await until('document.body.innerText.includes("Stop recording")')
+  await wait(1000)
+  wc.send('cover')
+  await until('document.body.innerText.includes("Review window")')
+  await js('document.querySelector(".empty button").click()')
+  await until('document.body.innerText.includes("Resume recording")')
+  await wait(1500)
+  await click('record')
+  await until('document.body.innerText.includes("Recording saved")')
+  console.log('size', fs.statSync(file).size)
+  const url =
+    'data:video/webm;base64,' + fs.readFileSync(file).toString('base64')
+  const result = await js(`(async()=>{
+    const v=document.createElement('video')
+    v.src='${url}';v.muted=true
+    const c=document.createElement('canvas');c.width=1280;c.height=720
+    const g=c.getContext('2d',{willReadFrequently:true})
+    let masked=false,covered=false,frames=0
+    function sample(){
+      g.drawImage(v,0,0)
+      const pixel=(x,y)=>g.getImageData(x,y,1,1).data[0]
+      if(pixel(110,125)>160){
+        if(covered)throw Error('Review leaked into recording')
+        if(pixel(130,490)>32)throw Error('Missing mask')
+        masked=true
+      }else if(masked && pixel(110,125)<45)covered=true
+      frames++
+    }
+    await v.play()
+    while(!v.ended && frames<240){sample();await new Promise(r=>setTimeout(r,40))}
+    return {masked,covered,frames}
+  })()`)
+  console.log('Decoded video', result)
+  if (!result.masked || !result.covered)
+    throw Error('Recording verification failed')
+  fs.unlinkSync(file)
+  file = file.slice(0, -5) + '.mp4'
+  let title
+  async function createTarget(width, height) {
+    const window = new BrowserWindow({
+      backgroundColor: '#c82882',
+      webPreferences: { backgroundThrottling: false },
+      width,
+      height,
+      autoHideMenuBar: true,
+    })
+    title = 'ShieldDummy' + Date.now()
+    await window.loadURL(
+      'data:text/html,' +
+        encodeURIComponent(
+          '<title>' +
+            title +
+            '</title><body style="background:rgb(200,40,130)">Synthetic window</body>',
+        ),
+    )
+    await wait(600)
+    return window
+  }
+  const target = await createTarget(490, 310)
+  async function pickTarget() {
+    await js('document.querySelector(".source").click()')
+    await until(
+      'Array.from(document.querySelectorAll("dialog button span")).some(el=>el.textContent.includes("' +
+        title +
+        '"))',
+    )
+    await js(
+      'Array.from(document.querySelectorAll("dialog button span")).find(el=>el.textContent.includes("' +
+        title +
+        '")).click()',
+    )
+    await until(
+      'document.querySelector(".source").innerText.includes("' + title + '")',
+    )
+    await until(
+      'document.querySelector("canvas").getContext("2d").getImageData(640,360,1,1).data[0]>170',
+    )
+
+    await until('document.body.innerText.includes("Windows Graphics Capture")')
+  }
+  await pickTarget()
+  if (
+    !(await js(
+      'document.querySelectorAll("canvas").length===1 && !document.getElementById("wgc").content.firstElementChild.isConnected',
+    ))
+  )
+    throw Error('Native surface entered the page')
+  // Inspect the texture receiver before the canvas compositor applies its second mask.
+  const nativePixel = (x, y) => `(()=>{
+    const c=document.getElementById("wgc").content.firstElementChild
+    const scale=Math.min(1280/c.width,720/c.height)
+    return Array.from(c.getContext("2d").getImageData(Math.floor(c.width/2+(${x}-640)/scale),Math.floor(c.height/2+(${y}-360)/scale),1,1).data)
+  })()`
+  const black = (x, y) => nativePixel(x, y) + '.join(",")==="0,0,0,255"'
+  async function drawNative(low, high, count) {
+    await click('mask')
+    await wait(100)
+    const bounds = await js(
+      'document.querySelector("canvas").getBoundingClientRect().toJSON()',
+    )
+    for (const [type, x, y] of [
+      ['mouseDown', low, low],
+      ['mouseMove', high, high],
+      ['mouseUp', high, high],
+    ]) {
+      wc.sendInputEvent({
+        type,
+        button: 'left',
+        clickCount: 1,
+        x: Math.round(
+          bounds.x +
+            (x === 0 ? 5 : x === 1 ? bounds.width - 5 : x * bounds.width),
+        ),
+        y: Math.round(
+          bounds.y +
+            (y === 0 ? 5 : y === 1 ? bounds.height - 5 : y * bounds.height),
+        ),
+      })
+      await wait(80)
+    }
+
+    await until(
+      'document.querySelectorAll(".list button").length===' +
+        count +
+        '&&!document.querySelector("#record").disabled',
+    )
+  }
+  async function removeNative(index, count) {
+    await js('document.querySelectorAll(".list button")[' + index + '].click()')
+    await until(
+      'document.querySelectorAll(".list button").length===' +
+        count +
+        '&&!document.querySelector("#record").disabled',
+    )
+  }
+  await until(nativePixel(640, 360) + '[0]>170')
+  await drawNative(0.42, 0.58, 1)
+  await until(black(640, 360))
+  await until(nativePixel(400, 350) + '[0]>170')
+  await drawNative(0.5, 0.7, 2)
+  await until(black(720, 400) + '&&' + black(830, 460))
+  await removeNative(0, 1)
+  await until(nativePixel(570, 330) + '[0]>170 && ' + black(720, 400))
+  await removeNative(0, 0)
+  await until(nativePixel(720, 400) + '[0]>170')
+  await drawNative(0, 1, 1)
+  await until(`(()=>{
+    const c=document.getElementById("wgc").content.firstElementChild
+    const pixels=c.getContext("2d").getImageData(0,0,c.width,c.height).data
+    return pixels.length>0&&pixels.every((v,i)=>v===(i%4===3?255:0))
+  })()`)
+  await removeNative(0, 0)
+  await drawNative(0.42, 0.58, 1)
+  await until(black(640, 360))
+  console.log(
+    'GPU pixels verified before compositing: addition, overlap, removal, full mask and reapply',
+  )
+  if (await js('document.getElementById("program")!==null'))
+    throw Error('Recorder should not use the renderer')
+  // Put a cyan tile only on the visible preview. It must never enter the feed.
+  await js(`(()=>{
+    const g=document.querySelector("canvas").getContext("2d")
+    const draw=g.drawImage
+    g.drawImage=function(...args){
+      draw.apply(this,args)
+      this.fillStyle='#00ffff'
+      this.fillRect(480,250,40,40)
+    }
+  })()`)
+  await until(
+    'document.querySelector("canvas").getContext("2d").getImageData(500,270,1,1).data[2]===255',
+  )
+  async function configure(height, fps, mbps) {
+    await js(`(() => {
+      const previous = localStorage.getItem('video-settings')
+      try {
+        for (const [key,value] of Object.entries({height:${height},fps:${fps},mbps:${mbps}})){
+          const control=document.getElementById('video-'+key)
+          control.value=String(value)
+          control.dispatchEvent(new Event('change',{bubbles:true}))
+        }
+      } finally {
+        if(previous===null)localStorage.removeItem('video-settings')
+        else localStorage.setItem('video-settings',previous)
+      }
+    })()`)
+  }
+  await configure(1080, 60, 12)
+  await wait(200)
+  fs.writeFileSync(
+    path.join(__dirname, '../out/settings.png'),
+    (await wc.capturePage()).toPNG(),
+  )
+  await click('record')
+  await until('document.body.innerText.includes("Stop recording")')
+  await until('document.body.innerText.includes("1080p · 60 FPS · 12 Mbps")')
+  await wait(850)
+  pausePreview(true)
+  await wait(120)
+  await target.webContents.executeJavaScript(
+    'document.body.style.background="yellow"',
+  )
+  target.setBackgroundColor('#ffff00')
+  target.webContents.invalidate()
+  target.setPosition(220, 180)
+  await wait(950)
+  if (!(await js(nativePixel(400, 350) + '[1]<100')))
+    throw Error('Preview did not pause')
+  pausePreview(false)
+  await until(nativePixel(400, 350) + '[1]>200')
+  await click('shield')
+  await until('document.body.innerText.includes("Review window")')
+  await js('document.querySelector(".empty button").click()')
+  await until('document.body.innerText.includes("Resume recording")')
+  await target.webContents.executeJavaScript(
+    'document.body.style.background="lime"',
+  )
+  target.setBackgroundColor('#00ff00')
+  target.webContents.invalidate()
+  target.setPosition(200, 150)
+  await until(
+    'document.querySelector("canvas").getContext("2d").getImageData(400,350,1,1).data[1]>200',
+  )
+  await until(black(640, 360) + '&&' + nativePixel(400, 350) + '[1]>200')
+  await wait(1050)
+  await js('document.querySelector(".review button").click()')
+  await js('delete document.querySelector("canvas").getContext("2d").drawImage')
+  await wait(1000)
+  target.setSize(520, 360)
+  await until(
+    'document.querySelector(".source").innerText.includes("Select a window")',
+  )
+  await wait(1100)
+  await click('record')
+  await until('document.body.innerText.includes("Recording saved")')
+  const metadata = require('node:child_process').spawnSync(
+    require('ffmpeg-static'),
+    ['-hide_banner', '-i', file],
+    { encoding: 'utf8', windowsHide: true },
+  ).stderr
+  const stream = metadata.split('\n').find((line) => line.includes('Video:'))
+  console.log(stream)
+  if (!stream?.includes('1920x1080') || !stream.includes('60 fps'))
+    throw Error('Incorrect saved video format')
+  const nativeUrl =
+    'data:video/mp4;base64,' + fs.readFileSync(file).toString('base64')
+  const stages = await js(`(async()=>{
+    const v=document.createElement('video')
+    v.src='${nativeUrl}';v.muted=true
+    const c=document.createElement('canvas');c.width=1280;c.height=720
+    const g=c.getContext('2d',{willReadFrequently:true})
+    const seen=[]
+    await v.play()
+    for(let i=0;i<350&&!v.ended;i++){
+      g.drawImage(v,0,0,1280,720)
+      if(v.videoWidth!==1920||v.videoHeight!==1080)throw Error('Output size changed')
+      if(g.getImageData(500,270,1,1).data[2]>210)throw Error('Preview tile in recording')
+      const [r,green]=g.getImageData(400,350,1,1).data
+      const state=green>185?(r>175?'yellow':'green'):r>160?'pink':'cover'
+      if(state!=='cover'&&Math.max(...g.getImageData(640,360,1,1).data.slice(0,3))>32)throw Error('Missing native source mask')
+      if(seen.at(-1)!==state)seen.push(state)
+      await new Promise(resolve=>setTimeout(resolve,35))
+    }
+    return seen
+  })()`)
+  console.log(
+    'Protected GPU output, preview isolation, private review, resume and resize',
+    stages,
+  )
+  if (stages[0] === 'cover') stages.shift()
+  if (stages.join(',') !== 'pink,yellow,cover,green,cover')
+    throw Error('Unexpected capture sequence')
+  fs.unlinkSync(file)
+  await target.webContents.executeJavaScript(
+    'document.body.style.background="rgb(200,40,130)"',
+  )
+  target.setBackgroundColor('#c82882')
+  await pickTarget()
+  // Check repeated imports beyond the three-slot pool and minimize independently.
+  for (let i = 0; i < 8; i++) {
+    const green = i % 2 === 0
+    const color = green ? '#00ff00' : '#c82882'
+    await target.webContents.executeJavaScript(
+      'document.body.style.background="' + color + '"',
+    )
+    target.setBackgroundColor(color)
+    target.webContents.invalidate()
+    target.setPosition(200 + i, 150)
+    await until(
+      'document.querySelector("canvas").getContext("2d").getImageData(400,350,1,1).data[' +
+        (green ? 1 : 0) +
+        ']>170',
+    )
+  }
+  target.minimize()
+  await until(
+    'document.querySelector(".source").innerText.includes("Select a window")',
+  )
+  console.log('Texture reuse and minimization passed')
+  target.restore()
+  await wait(600)
+  await pickTarget()
+  target.destroy()
+  await until(
+    'document.querySelector(".source").innerText.includes("Select a window")',
+  )
+  console.log('Synthetic window capture and loss passed')
+  const portrait = await createTarget(360, 580)
+  await pickTarget()
+  await configure(720, 30, 4)
+  await until('!document.querySelector("#record").disabled')
+  await click('record')
+  await until('document.body.innerText.includes("Stop recording")')
+  await wait(850)
+  // Exceed the native deadline but stay below Electron’s 1s preview disconnect.
+  await js(
+    '(()=>{const end=performance.now()+850;while(performance.now()<end){} })()',
+  )
+  await until('document.body.innerText.includes("Review window")')
+  await wait(950)
+  await js('document.querySelector(".empty button").click()')
+  await until('document.body.innerText.includes("Resume recording")')
+  await js('document.querySelector(".review button").click()')
+  await until(
+    '!document.querySelector(".review")&&!document.querySelector(".empty")',
+  )
+  await wait(1000)
+  process.kill(guard.pid)
+  await until('document.body.innerText.includes("Guard offline")')
+  await wait(1100)
+  await click('record')
+  await until('document.body.innerText.includes("Recording saved")')
+  await until('document.querySelector("#record").disabled')
+  portrait.destroy()
+  const clip =
+    'data:video/mp4;base64,' + fs.readFileSync(file).toString('base64')
+  const { states, coveredSeconds } = await js(`(async()=>{
+    const v=document.createElement('video')
+    v.src='${clip}';v.muted=true
+    const g=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+    const states=[]
+    let firstCover=-1,resumed=-1
+    await v.play()
+    for(let i=0;i<350&&!v.ended;i++){
+      g.drawImage(v,510,260,1,1,0,0,1,1)
+      const state=g.getImageData(0,0,1,1).data[0]>160?'video':'cover'
+      if(states.at(-1)!==state){
+        if(state==='cover'&&states.at(-1)==='video'&&firstCover<0)firstCover=v.currentTime
+        if(state==='video'&&firstCover>=0&&resumed<0)resumed=v.currentTime
+        states.push(state)
+      }
+      await new Promise(resolve=>setTimeout(resolve,35))
+    }
+    if(resumed-firstCover<1.25)throw Error('Cover did not continue during renderer freeze: '+(resumed-firstCover))
+    return {states,coveredSeconds:resumed-firstCover}
+  })()`)
+  console.log(
+    'Portrait GPU output / guard stall / manual resume / process loss',
+    states,
+    coveredSeconds,
+  )
+  if (states[0] === 'cover') states.shift()
+  if (states.join(',') !== 'video,cover,video,cover')
+    throw Error('Incorrect native recovery sequence')
+  fs.unlinkSync(file)
+  app.quit()
+}
