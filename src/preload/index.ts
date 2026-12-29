@@ -138,7 +138,8 @@ const api: ShieldApi = {
   setHiding: (rules) => invoke('hiding', rules),
   setStyle: (style) => invoke('style', style),
   status: () => invoke('status'),
-  cover: () => invoke('cover'),
+  cover: (why) => invoke('cover', why),
+  pause: (on) => invoke('pause', on),
   preview: (demo) => invoke('preview', demo),
   arm: (session) => invoke('arm', session),
   pulse: (session) => invoke('pulse', session),
@@ -150,6 +151,9 @@ const api: ShieldApi = {
   speakers: () => invoke('speakers'),
   play: () => invoke('play'),
   reveal: () => invoke('reveal'),
+  trim: (from, to) => invoke('trim', from, to),
+  cancelTrim: () => invoke('cancelTrim'),
+  onTrimmed: (listener) => on('trimmed', listener),
   discard: () => invoke('discard'),
   update: () => invoke('update'),
   assistant: () => invoke('assistant'),
@@ -166,6 +170,7 @@ const api: ShieldApi = {
   onEnded: (listener) => on('ended', listener),
   onHidden: (listener) => on('hidden', listener),
   onPage: (listener) => on('page', listener),
+  onMinimized: (listener) => on('minimized', listener),
   onCover: (listener) => on('cover', listener),
 }
 contextBridge.exposeInMainWorld('shield', api)

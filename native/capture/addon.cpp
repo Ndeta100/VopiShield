@@ -84,7 +84,7 @@ napi_value command(napi_env env, napi_callback_info info) {
         uint32_t width, height, index, version;
         uint64_t handle;
         GUID name;
-        uint32_t hidden, page;
+        uint32_t hidden, page, resized, minimized;
     } packet{};
     try {
         if (op == 0) {
@@ -159,8 +159,11 @@ napi_value command(napi_env env, napi_callback_info info) {
             active->configure(value, masks.data(), (length - 4) / sizeof(wgc::Mask));
         } else
             throw E_INVALIDARG;
-        if (active)
+        if (active) {
             packet.page = static_cast<uint32_t>(active->pageState());
+            packet.resized = active->resized;
+            packet.minimized = active->minimized;
+        }
         if (napi_create_buffer_copy(env, sizeof packet, &packet, nullptr, &result) != napi_ok)
             throw E_OUTOFMEMORY;
         return result;

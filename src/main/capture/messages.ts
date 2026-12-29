@@ -37,6 +37,9 @@ export type FromWorker =
   /** Null when Windows cannot read text on this computer. */
   | { type: 'hidden'; count: number | null }
   | { type: 'page'; state: PageState }
+  /** Always sent before the first picture of the new size. */
+  | { type: 'resized' }
+  | { type: 'minimized'; on: boolean }
   | { type: 'denied'; ticket: Ticket; revision: number }
   | ({ type: 'preview'; handle: Uint8Array } & Texture)
   | ({ type: 'output'; ticket: Ticket; name: string } & Texture)

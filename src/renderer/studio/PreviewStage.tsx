@@ -65,8 +65,13 @@ export function PreviewStage({ controller, state, onPick }: Props) {
             <Trash2 aria-hidden />
           </button>
         )}
-        {editable && !masks.length && (
+        {editable && !masks.length && !state.minimized && (
           <p className="tip">Drag over anything you want to hide</p>
+        )}
+        {shown && state.minimized && (
+          <p className="tip">
+            The window is minimized. Your video is dark until it is back.
+          </p>
         )}
         {mode === 'review' && (
           <div className="review glass">

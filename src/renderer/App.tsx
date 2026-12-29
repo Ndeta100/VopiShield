@@ -21,6 +21,7 @@ import { SharePanel } from './studio/SharePanel'
 import { isSharing, type StudioController } from './studio/studio-controller'
 import { StatusBadges } from './studio/StatusBadges'
 import { Toast } from './studio/Toast'
+import { TrimDialog } from './studio/TrimDialog'
 import { WindowPicker } from './studio/WindowPicker'
 
 const TABS = [
@@ -44,6 +45,7 @@ export function App({ controller }: { controller: StudioController }) {
   const [appearance, setAppearance] = useAppearance()
   const [tab, setTab] = useState<Tab>('areas')
   const dialog = useRef<HTMLDialogElement>(null)
+  const [trimmer, setTrimmer] = useState(false)
   /** Null while the list is loading. */
   const [windows, setWindows] = useState<WindowChoice[] | null>(null)
   const [assistant, setAssistant] = useState(INITIAL_ASSISTANT)
@@ -172,7 +174,18 @@ export function App({ controller }: { controller: StudioController }) {
           ))}
         </aside>
       </div>
-      <Toast controller={controller} state={state} />
+      <Toast
+        controller={controller}
+        state={state}
+        onTrim={() => setTrimmer(true)}
+      />
+      {trimmer && (
+        <TrimDialog
+          controller={controller}
+          state={state}
+          onClose={() => setTrimmer(false)}
+        />
+      )}
       <WindowPicker
         ref={dialog}
         windows={windows}

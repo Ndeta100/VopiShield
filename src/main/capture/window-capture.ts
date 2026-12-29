@@ -39,6 +39,9 @@ export interface CaptureEvents {
   /** Null when Windows cannot read text on this computer. */
   onHidden: (count: number | null) => void
   onPage: (state: PageState) => void
+  /** The window has another size. No picture of it was delivered yet. */
+  onResized: () => void
+  onMinimized: (on: boolean) => void
 }
 
 const FIRST_FRAME_TIMEOUT_MS = 6000
@@ -53,7 +56,7 @@ export function startWindowCapture(
   worker: Worker,
   contents: WebContents,
   id: number,
-  { onLoss, onHidden, onPage }: CaptureEvents,
+  { onLoss, onHidden, onPage, onResized, onMinimized }: CaptureEvents,
 ): WindowCapture {
   let stopped = false
   let expected = 0
@@ -169,6 +172,12 @@ export function startWindowCapture(
         break
       case 'page':
         onPage(message.state)
+        break
+      case 'resized':
+        onResized()
+        break
+      case 'minimized':
+        onMinimized(message.on)
         break
       case 'denied':
         if (matches(message.ticket) && message.revision === expected) revoke()

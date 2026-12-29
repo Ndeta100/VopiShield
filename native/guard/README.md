@@ -24,9 +24,9 @@ Electron starts one child with private inherited stdin/stdout pipes. One ASCII c
 | F id sequence | FRAME sequence | Approve a strictly newer snapshot in the active session and renew its deadline. |
 | C | OK 0 | Cover and invalidate approval. |
 
-Startup emits READY with a shortcut availability flag. Window loss, timeout or shortcut emit !window, !timeout or !shortcut with the session ID. Invalid input latches cover and replies DENIED. Oversized lines terminate the process. A dead child disables recording until restart.
+Startup emits READY with a shortcut availability flag. A closed or hidden window, timeout or shortcut emit !window, !timeout or !shortcut with the session ID. Invalid input latches cover and replies DENIED. Oversized lines terminate the process. A dead child disables recording until restart.
 
-The window check samples visibility, minimization, process and thread IDs and client size. It cannot detect all changes between polls or prove that pixels are safe. The timer measures frame requests, not actual motion or capture freshness. The [window recorder](../recorder/README.md) schedules its own cover when the renderer stops responding.
+The window check samples visibility, process and thread IDs. The capture module covers a window that is minimized or resized. It cannot detect all changes between polls or prove that pixels are safe. The timer measures frame requests, not actual motion or capture freshness. The [window recorder](../recorder/README.md) schedules its own cover when the renderer stops responding.
 
 ## Verification
 

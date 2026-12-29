@@ -39,7 +39,30 @@ bool quiet(const wchar_t *text) {
 }
 } // namespace
 
+// Narrow fonts and tight text: the pieces of a line without its spaces.
+Word joined(const std::wstring &text) {
+    Word all{L"", 0, 0};
+    for (const Word &word : line(text)) {
+        all.text += word.text;
+        all.right = word.right;
+        if (detect::text::ordinary(word.text))
+            all.ordinary += static_cast<int>(word.text.size());
+    }
+    return all;
+}
+
 int main() {
+    for (const wchar_t *text :
+         {L"Startup", L"startup", L"AI", L"it's", L"model,", L"(Friends)", L"A"})
+        CHECK(detect::text::ordinary(text));
+    for (const wchar_t *text : {L"xSGxrGUS", L"50%", L"r-1", L"OPenai", L"..."})
+        CHECK(!detect::text::ordinary(text));
+    // Title case changes as often as a key does.
+    for (const wchar_t *text :
+         {L"How Two Young Friends Built a Tool to Solve", L"Up to 50% Off Yearly Plans Save"})
+        CHECK(matcher.match({joined(text)}, 20).empty());
+    CHECK(!matcher.match({joined(L"xSGxrGUS3PSF GJptX11exJDD")}, 20).empty());
+
     CHECK(finds(L"Contact: maria.lopez@example.com", Kind::email));
     CHECK(finds(L"o.\tbrien@contoso.com", Kind::email));
     CHECK(finds(L"j.tamm*example.com", Kind::email));

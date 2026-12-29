@@ -9,6 +9,7 @@ import path from 'node:path'
 import { app, BrowserWindow, desktopCapturer } from 'electron'
 import { verifyAssistant } from './assistant.mjs'
 import { redShare, verifyBrowser } from './browsers.mjs'
+import { createFlowTests } from './flow.mjs'
 import { soak } from './soak.mjs'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -600,6 +601,9 @@ export default async function smoke({
       'document.body.innerText.includes("Record a window, not your secrets")',
     )
     window.destroy()
+    await wait(500)
+    // Fails when the new page runs but has no picture.
+    await wc.capturePage()
     const { status, stderr } = spawnSync(
       ffmpeg,
       ['-v', 'error', '-i', file, '-f', 'null', '-'],
@@ -890,6 +894,15 @@ export default async function smoke({
     fs.unlinkSync(file)
     window.destroy()
   }
+  const flow = createFlowTests({
+    ...{ js, until, click, record, configure, createTarget, pickTarget },
+    ...{ drawNative, playTone, ffmpeg, file },
+    screenshot: async (name) =>
+      fs.writeFileSync(
+        path.join(screenshots, name + '.png'),
+        (await wc.capturePage()).toPNG(),
+      ),
+  })
   const parts = {
     // Far from `crash`: two failures in a row end the app on purpose.
     hang: () => verifyCrashRecovery(true),
@@ -902,6 +915,9 @@ export default async function smoke({
     detail: verifyDetail,
     hiding: () => verifyHiding(),
     masks: verifyLiveMasks,
+    resize: flow.verifyResize,
+    resized: flow.verifyResizedText,
+    trim: flow.verifyPauseAndTrim,
     live: verifyLiveOutput,
     sound: verifySound,
     shared: verifySharedSound,
@@ -1020,13 +1036,11 @@ export default async function smoke({
   await js('delete document.querySelector("canvas").getContext("2d").drawImage')
   await wait(1000)
   target.setSize(520, 360)
-  await until(
-    'document.querySelector(".source").innerText.includes("Choose a window")',
-  )
-  // A lost window ends the recording. It must not go on in the dark.
-  await until(
-    'document.body.innerText.includes("The recording stopped and was saved")',
-  )
+  // The area may be in the wrong place now, so the video stays dark.
+  await until('document.body.innerText.includes("new size")')
+  await wait(400)
+  await click('record')
+  await until('document.body.innerText.includes("Recording saved")')
   const metadata = spawnSync(ffmpeg, ['-hide_banner', '-i', file], {
     encoding: 'utf8',
     windowsHide: true,
@@ -1087,17 +1101,22 @@ export default async function smoke({
     )
   }
   target.minimize()
-  await until(
-    'document.querySelector(".source").innerText.includes("Choose a window")',
-  )
+  await until('document.body.innerText.includes("window is minimized")')
   console.log('Texture reuse and minimization passed')
   target.restore()
   await wait(600)
   await pickTarget()
+  // A closed window ends the recording. It must not go on in the dark.
+  await record('record')
+  await wait(500)
   target.destroy()
   await until(
     'document.querySelector(".source").innerText.includes("Choose a window")',
   )
+  await until(
+    'document.body.innerText.includes("The recording stopped and was saved")',
+  )
+  fs.unlinkSync(file)
   console.log('Synthetic window capture and loss passed')
   for (const [name, part] of Object.entries(parts)) {
     if (name === 'pictures') continue

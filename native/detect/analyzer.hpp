@@ -6,7 +6,7 @@
 // visible but could not be read is hidden too.
 namespace detect {
 // Text on a plain background, as in documents, chats and code. Photos and video
-// also contain letter-like shapes, but never on one even shade.
+// also contain letter-like shapes, but their shades are never this even.
 inline bool plainBackground(const Gray &image, const Box &box) {
     int histogram[256]{};
     for (int y = box.top; y < box.bottom; ++y)
@@ -14,9 +14,29 @@ inline bool plainBackground(const Gray &image, const Box &box) {
             ++histogram[image.row(y)[x]];
     const int most = static_cast<int>(std::max_element(histogram, histogram + 256) - histogram);
     int even = 0;
-    for (int i = std::max(0, most - 6); i <= std::min(255, most + 6); ++i)
+    for (int i = std::max(0, most - 1); i <= std::min(255, most + 1); ++i)
         even += histogram[i];
     return even * 100 >= box.width() * box.height() * 45;
+}
+// A line of text has empty space above and below. The edge of a button, a card
+// or a picture does not.
+inline bool standsAlone(const Gray &image, const Box &box) {
+    int histogram[256]{};
+    for (int y = box.top; y < box.bottom; ++y)
+        for (int x = box.left; x < box.right; ++x)
+            ++histogram[image.row(y)[x]];
+    const int most = static_cast<int>(std::max_element(histogram, histogram + 256) - histogram);
+    int empty = 0, count = 0;
+    // A line that is cut off by the edge of the picture has letters there.
+    const auto check = [&](int y) {
+        for (int x = box.left; x < box.right; ++x, ++count)
+            empty += std::abs(image.row(y)[x] - most) <= 8;
+    };
+    if (box.top > 0)
+        check(box.top), check(box.top + 1);
+    if (box.bottom < image.height)
+        check(box.bottom - 1), check(box.bottom - 2);
+    return empty * 100 >= count * 70;
 }
 // The most edges that any row crosses.
 inline int countStrokes(const Gray &image, const Box &box, int left, int right) {
@@ -70,12 +90,17 @@ inline int spaceWidth(int height, bool wide = false) {
 // The reader may split a word. Pieces without a real space between them are one.
 inline std::vector<Word> joinPieces(const std::vector<Word> &words, int height, bool wide) {
     std::vector<Word> out;
-    for (const Word &word : words)
+    for (const Word &word : words) {
+        const int ordinary = text::ordinary(word.text) ? static_cast<int>(word.text.size()) : 0;
         if (!out.empty() && word.left - out.back().right < float(spaceWidth(height, wide))) {
             out.back().text += word.text;
             out.back().right = std::max(out.back().right, word.right);
-        } else
+            out.back().ordinary += ordinary;
+        } else {
             out.push_back(word);
+            out.back().ordinary = ordinary;
+        }
+    }
     return out;
 }
 // The reader may stop too early. Hide up to the next real space.
@@ -176,7 +201,8 @@ public:
             if (!plain || unread.empty())
                 break;
         }
-        if (plain)
+        // Without a single word it may as well be the edge of a button.
+        if (plain && (!best.words.empty() || standsAlone(image, box)))
             best.spans.insert(best.spans.end(), unread.begin(), unread.end());
         for (Span &span : best.spans) {
             grow(span, ink, box.height());

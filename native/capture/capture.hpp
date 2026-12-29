@@ -61,7 +61,7 @@ struct Capture {
     // Set while the frame of a browser is hidden.
     std::unique_ptr<PageFinder> finder;
     PageArea pages;
-    std::optional<Area> open;
+    std::optional<Area> page;
     uint64_t answered{};
     // A checked picture that waits for its page measurement.
     struct {
@@ -74,17 +74,30 @@ struct Capture {
     bool browser{};
     uint32_t version{};
     bool dirty{}, previewDirty{}, watched{}, waiting{};
+    std::vector<Mask> masks;
+    detect::Rules rules{false, false, false, {}};
+    // While the window is minimized or changes its size, only the cover is
+    // shown. Windows resizes in many steps, so wait until it is done.
+    static constexpr uint64_t settle = 150;
+    bool away{}, minimized{};
+    // Nothing of the window is in the masked texture.
+    bool blank{};
+    Size target{};
+    uint64_t changed{};
+    // How often the size has changed. Areas drawn by hand may be wrong then.
+    uint32_t resized{};
 
-    void configure(uint32_t revision, const Mask *masks, size_t count) {
+    void configure(uint32_t revision, const Mask *list, size_t count) {
         if (!revision || revision != version + 1)
             throw E_INVALIDARG;
-        visible = visibleAreas(size, masks, count);
+        visible = visibleAreas(size, list, count);
+        masks.assign(list, list + count);
         version = revision;
         dirty = true;
     }
     void paint(const CoverStyle &next) {
         style = next;
-        dirty = latest != nullptr;
+        dirty = latest || blank;
     }
     // Shows only the page of a browser, not its tabs, address or bookmarks.
     void hideFrame(bool on) {
@@ -92,7 +105,7 @@ struct Capture {
             return;
         finder = on ? std::make_unique<PageFinder>(window) : nullptr;
         pages = {};
-        open.reset();
+        page.reset();
         dirty = latest != nullptr;
     }
     PageState pageState() const {
@@ -100,11 +113,17 @@ struct Capture {
             return PageState::none;
         if (!finder)
             return PageState::unprotected;
-        return open ? PageState::found : PageState::missing;
+        return page ? PageState::found : PageState::missing;
     }
     uint64_t measure() { return finder ? finder->request() : 0; }
     // Applies to the current picture as well, so a still window is checked too.
-    void hide(detect::Rules rules) {
+    void hide(detect::Rules next) {
+        // Without a picture there is nothing to check. open() continues here.
+        if (!away)
+            apply(next);
+        rules = std::move(next);
+    }
+    void apply(detect::Rules rules) {
         if (!rules.emails && !rules.cards && !rules.keys && rules.words.empty()) {
             watch.reset();
             found.clear();
@@ -135,20 +154,25 @@ struct Capture {
     void validate() const {
         DWORD pid{};
         if (!thread || GetWindowThreadProcessId(window, &pid) != thread || pid != process ||
-            !IsWindowVisible(window) || IsIconic(window))
+            !IsWindowVisible(window))
             throw E_HANDLE;
     }
-    void start(HWND target, detect::Rules rules, bool pageOnly) {
-        window = target;
+    static bool usable(Size value) {
+        return value.width > 0 && value.height > 0 && value.width <= 8192 && value.height <= 8192 &&
+               value.width * value.height <= 16777216;
+    }
+    void start(HWND handle, detect::Rules wanted, bool pageOnly) {
+        window = handle;
         thread = GetWindowThreadProcessId(window, &process);
         validate();
+        if (IsIconic(window))
+            throw E_HANDLE;
         browser = isBrowser(process);
         auto interop = factory<Interop>(L"Windows.Graphics.Capture.GraphicsCaptureItem", interopId);
         check(interop->CreateForWindow(window, itemId,
                                        reinterpret_cast<void **>(item.GetAddressOf())));
         check(item->GetSize(&size));
-        if (size.width <= 0 || size.height <= 0 || size.width > 8192 || size.height > 8192 ||
-            size.width * size.height > 16777216)
+        if (!usable(size))
             throw E_INVALIDARG;
 
         check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
@@ -160,26 +184,78 @@ struct Capture {
         check(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), runtime.GetAddressOf()));
         D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
         check(device->CreateQuery(&query, fence.GetAddressOf()));
+        output.init(device.Get(), size);
+        // Before the first frame, so that nothing is ever shown unchecked.
+        hideFrame(pageOnly);
+        rules = std::move(wanted);
+        open(size);
+    }
+    // Starts capturing at a size. The first frame arrives without a change.
+    void open(Size next) {
+        close(session.Get());
+        close(pool.Get());
+        session.Reset();
+        pool.Reset();
+        size = next;
         auto maker =
             factory<Factory>(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool", factoryId);
         check(maker->CreateFreeThreaded(runtime.Get(), DXGI_FORMAT_B8G8R8A8_UNORM, 2, size,
                                         pool.GetAddressOf()));
         check(pool->CreateSession(item.Get(), session.GetAddressOf()));
-        visible = visibleAreas(size, nullptr, 0);
-        output.init(device.Get(), size);
+        visible = visibleAreas(size, masks.data(), masks.size());
+        output.resize(size, output.width, output.height);
+        frost.reset();
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = size.width;
         desc.Height = size.height;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.SampleDesc.Count = desc.MipLevels = desc.ArraySize = 1;
         desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        check(device->CreateTexture2D(&desc, nullptr, masked.GetAddressOf()));
-        check(device->CreateRenderTargetView(masked.Get(), nullptr, maskedTarget.GetAddressOf()));
-        check(device->CreateShaderResourceView(masked.Get(), nullptr, maskedView.GetAddressOf()));
-        // Before the first frame, so that nothing is ever shown unchecked.
-        hideFrame(pageOnly);
-        hide(std::move(rules));
+        check(device->CreateTexture2D(&desc, nullptr, masked.ReleaseAndGetAddressOf()));
+        check(device->CreateRenderTargetView(masked.Get(), nullptr,
+                                             maskedTarget.ReleaseAndGetAddressOf()));
+        check(device->CreateShaderResourceView(masked.Get(), nullptr,
+                                               maskedView.ReleaseAndGetAddressOf()));
+        apply(rules);
         check(session->StartCapture());
+    }
+    // Shows only the cover from now on, and forgets every picture so far.
+    void leave(Size next) {
+        changed = GetTickCount64();
+        target = next;
+        if (away)
+            return;
+        away = blank = dirty = true;
+        waiting = watched = false;
+        latest.Reset();
+        incoming = {};
+        found.clear();
+        hidden = 0;
+        watch.reset();
+        pages = {};
+        page.reset();
+    }
+    // Takes frames only to learn the size, until it stays the same.
+    void comeBack() {
+        for (int i = 0; i < 2 * poolSize; ++i) {
+            HeldFrame held;
+            check(pool->Next(held.frame.GetAddressOf()));
+            if (!held.frame)
+                break;
+            Size actual{};
+            check(held.frame->ContentSize(&actual));
+            if (actual.width != target.width || actual.height != target.height)
+                leave(actual);
+        }
+        if (GetTickCount64() - changed < settle || target.width <= 0 || target.height <= 0)
+            return;
+        if (!usable(target))
+            throw E_INVALIDARG;
+        resized += target.width != size.width || target.height != size.height;
+        open(target);
+        away = false;
+        // Shows the cover at the new size until the first picture was checked.
+        dirty = true;
     }
     void allocate(Slot &slot, UINT width, UINT height, bool program = false) {
         D3D11_TEXTURE2D_DESC desc{};
@@ -207,7 +283,7 @@ struct Capture {
         Size actual{};
         check(frame->ContentSize(&actual));
         if (actual.width != size.width || actual.height != size.height)
-            throw E_INVALIDARG;
+            return leave(actual);
         ComPtr<IInspectable> surface;
         check(frame->Surface(surface.GetAddressOf()));
         ComPtr<DxgiAccess> access;
@@ -247,11 +323,23 @@ struct Capture {
     // when the renderer has not returned its preview slots.
     void acquire(HeldFrame &held) {
         validate();
+        minimized = IsIconic(window);
+        if (minimized)
+            leave(size);
+        else if (away)
+            comeBack();
         // A frame that cannot be checked yet stays in the pool.
-        if (!waiting && (!watch || watch->ready()))
+        if (!away && !waiting && (!watch || watch->ready()))
             check(pool->Next(held.frame.GetAddressOf()));
         if (held.frame)
             refresh(held.frame.Get());
+        if (away) {
+            if (std::exchange(dirty, false)) {
+                draw();
+                previewDirty = true;
+            }
+            return;
+        }
         if (watch && !waiting)
             if (auto seen = watch->poll(context.Get())) {
                 incoming.picture = seen->picture;
@@ -269,12 +357,12 @@ struct Capture {
         if (finder && measured) {
             const auto now = pages.next(GetTickCount64(), finder->page(),
                                         MulDiv(48, int(GetDpiForWindow(window)), 96));
-            dirty |= now != open;
-            open = now;
+            dirty |= now != page;
+            page = now;
             answered = GetTickCount64();
-        } else if (finder && open && GetTickCount64() - answered > PageArea::patience) {
+        } else if (finder && page && GetTickCount64() - answered > PageArea::patience) {
             // The browser does not answer.
-            open.reset();
+            page.reset();
             pages = {};
             dirty = true;
         }
@@ -286,7 +374,7 @@ struct Capture {
             waiting = false;
             dirty = true;
         }
-        if (!dirty || !latest)
+        if (!dirty || (!latest && !blank))
             return;
         draw();
         dirty = false;
@@ -298,9 +386,12 @@ struct Capture {
         // Clear even reused slots before copying exclusively permitted pixels.
         context->ClearRenderTargetView(maskedTarget.Get(), cover);
         std::vector<D3D11_RECT> shown;
+        blank = !latest;
         for (D3D11_BOX box : visible) {
+            if (blank)
+                break;
             if (finder) {
-                const auto part = open ? open->overlap({long(box.left), long(box.top),
+                const auto part = page ? page->overlap({long(box.left), long(box.top),
                                                         long(box.right), long(box.bottom)})
                                        : Area{};
                 if (part.empty())
@@ -320,6 +411,19 @@ struct Capture {
             frost = std::make_unique<Frost>(device.Get(), size);
         frost->draw(painter.Get(), maskedView.Get(), maskedTarget.Get(), shown, found);
     }
+    // Drops an idle texture of another size.
+    static void fit(Slot &slot, UINT width, UINT height) {
+        if (!slot.texture)
+            return;
+        D3D11_TEXTURE2D_DESC desc{};
+        slot.texture->GetDesc(&desc);
+        if (desc.Width == width && desc.Height == height)
+            return;
+        CloseHandle(slot.handle);
+        slot.handle = nullptr;
+        slot.target.Reset();
+        slot.texture.Reset();
+    }
     int next() {
         int i = 0;
         while (i < poolSize && slots[i].busy)
@@ -331,6 +435,7 @@ struct Capture {
         if (!previewDirty)
             return -1;
         auto &slot = slots[i];
+        fit(slot, size.width, size.height);
         if (!slot.texture)
             allocate(slot, size.width, size.height);
         context->CopyResource(slot.texture.Get(), masked.Get());
@@ -341,7 +446,7 @@ struct Capture {
     }
     int protectedFrame(uint32_t revision) {
         // acquire() applies a pending mask change before anything is drawn.
-        if (revision != version || !latest)
+        if (revision != version || (!latest && !blank))
             return -1;
         // Outputs can have different sizes. Reuse a texture that fits before
         // replacing one that does not.
@@ -357,10 +462,7 @@ struct Capture {
                     if (desc.Width != output.width || desc.Height != output.height) {
                         if (!replace)
                             continue;
-                        CloseHandle(slot.handle);
-                        slot.handle = nullptr;
-                        slot.target.Reset();
-                        slot.texture.Reset();
+                        fit(slot, output.width, output.height);
                     }
                 }
                 if (!slot.texture)

@@ -13,6 +13,8 @@ namespace detect {
 struct Word {
     std::wstring text;
     float left, right;
+    // Characters that came from ordinary words, when pieces were joined.
+    int ordinary = 0;
 };
 enum class Kind : std::uint8_t { email, card, key, word, unread };
 struct Span {
@@ -96,6 +98,27 @@ inline std::wstring shape(std::wstring_view value) {
     }
     return out;
 }
+// A word as in normal writing: "startup", "Startup", "AI," or "it's".
+inline bool ordinary(std::wstring_view value) {
+    int letters = 0;
+    bool lower = false;
+    for (const wchar_t &c : value) {
+        if (!letter(c)) {
+            if (digit(c) || dash(c) || c == L'/' || c == L'+' || c == L'=')
+                return false;
+            continue;
+        }
+        const bool small = std::iswlower(c) != 0;
+        if (!small && lower)
+            return false;
+        lower = lower || small;
+        // "OPenai" is not written like a word, "Startup" and "AI" are.
+        if (small && letters > 1 && std::iswupper(value[&c - &value[0] - 1]))
+            return false;
+        ++letters;
+    }
+    return letters > 0;
+}
 } // namespace text
 
 class Matcher {
@@ -136,6 +159,10 @@ class Matcher {
         if (plain < 8)
             return false;
         return switches(value) * 7 >= static_cast<int>(plain);
+    }
+    // "How Two Friends" without its spaces changes case as often as a key does.
+    static bool random(const Word &word) {
+        return word.ordinary * 2 <= static_cast<int>(word.text.size()) && random(word.text);
     }
     static bool knownPrefix(std::wstring_view raw) {
         static constexpr std::wstring_view prefixes[] = {
@@ -255,19 +282,18 @@ class Matcher {
             const bool token = std::count_if(value.begin(), value.end(), tokenPart) * 20 >=
                                static_cast<std::ptrdiff_t>(value.size()) * 17;
             const bool secret = (named && value.size() >= 4) || knownPrefix(value) || hex(value) ||
-                                (token && value.size() >= 20 && random(value));
+                                (token && value.size() >= 20 && random(value) && random(words[i]));
             if (secret) {
                 std::size_t last = i;
                 // A key that was split in two has a random second half.
-                while (last + 1 < words.size() && random(words[last + 1].text))
+                while (last + 1 < words.size() && random(words[last + 1]))
                     ++last;
                 out.push_back({words[i].left, words[last].right, Kind::key});
                 i = last;
                 continue;
             }
             std::size_t last = i, length = value.size();
-            while (last + 1 < words.size() && random(words[last].text) &&
-                   random(words[last + 1].text))
+            while (last + 1 < words.size() && random(words[last]) && random(words[last + 1]))
                 length += words[++last].text.size();
             if (last > i && length >= 18) {
                 out.push_back({words[i].left, words[last].right, Kind::key});

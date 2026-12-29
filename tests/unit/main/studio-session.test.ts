@@ -45,6 +45,7 @@ function setup() {
     cover: vi.fn(),
     arm: vi.fn(() => true),
     pulse: vi.fn(),
+    pause: vi.fn(),
     stop: vi.fn(() => Promise.resolve(true)),
   })
   /** The file recorder, and every other output in order of starting. */
@@ -53,10 +54,12 @@ function setup() {
   const file = { write: vi.fn(), close: vi.fn() }
   let options: RecorderOptions | undefined
   let loseCapture = () => {}
+  let resizeCapture = () => {}
   const deps = {
     guard: { request, status },
-    startCapture: vi.fn((...[, , , , onLoss]: StartCapture) => {
+    startCapture: vi.fn((...[, , , , onLoss, onResized]: StartCapture) => {
       loseCapture = onLoss
+      resizeCapture = onResized
       return capture
     }),
     startRecorder: vi.fn((value: RecorderOptions) => {
@@ -89,6 +92,7 @@ function setup() {
     requestFrame: (id: number, sequence: number) =>
       options!.requestFrame(id, sequence),
     loseCapture: () => loseCapture(),
+    resizeCapture: () => resizeCapture(),
     /** Delays the next guard reply until the returned function runs. */
     holdGuard() {
       const { promise, resolve } = Promise.withResolvers<void>()
@@ -449,4 +453,42 @@ describe('several outputs', () => {
       }),
     )
   })
+})
+
+describe('a window that changes its size', () => {
+  const area = { x: 0, y: 0, w: 100, h: 100 }
+
+  test('goes on by itself without areas drawn by hand', async () => {
+    const id = await t.record()
+    t.resizeCapture()
+    expect(await t.requestFrame(id, 1)).not.toBeNull()
+    expect(t.deps.notifyCover).not.toHaveBeenCalled()
+  })
+
+  test('is covered at once when areas may be in the wrong place', async () => {
+    const id = await t.record()
+    t.studio.updateMasks(1, 1, [area])
+    t.recorder.cover.mockClear()
+    t.resizeCapture()
+    expect(t.recorder.cover).toHaveBeenCalledOnce()
+    expect(t.deps.notifyCover).toHaveBeenCalledWith('resized', id)
+    expect(await t.requestFrame(id, 1)).toBeNull()
+  })
+
+  test('areas that were removed do not count', async () => {
+    const id = await t.record()
+    t.studio.updateMasks(1, 1, [area])
+    t.studio.updateMasks(1, 2, [])
+    t.resizeCapture()
+    expect(await t.requestFrame(id, 1)).not.toBeNull()
+  })
+})
+
+test('only the file is paused', async () => {
+  expect(t.studio.pause(true)).toBe(false)
+  await t.record()
+  await t.studio.begin(true, DEFAULT_VIDEO_SETTINGS, 'camera')
+  expect(t.studio.pause(true)).toBe(true)
+  expect(t.recorder.pause).toHaveBeenCalledExactlyOnceWith(true)
+  expect(t.others[0]!.pause).not.toHaveBeenCalled()
 })

@@ -1,7 +1,12 @@
 import { ipcMain, shell, type BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { assistantActionSchema } from '../shared/assistant'
-import type { IpcChannel, IpcEvents, IpcRequests } from '../shared/ipc'
+import {
+  COVER_CAUSES,
+  type IpcChannel,
+  type IpcEvents,
+  type IpcRequests,
+} from '../shared/ipc'
 import {
   coverStyleSchema,
   hidingSchema,
@@ -14,6 +19,8 @@ import type { Assistant } from './assistant/assistant'
 import type { ToolRunner } from './assistant/tool-runner'
 import type { GuardClient } from './guard/guard-client'
 import type { SpeakerList } from './recording/speakers'
+import { logger } from './logger'
+import type { Trimmer } from './recording/trimmer'
 import type { StudioSession } from './studio-session'
 import { checkForUpdate } from './updater'
 import type { WindowPicker } from './window-picker'
@@ -28,7 +35,10 @@ const payloads = {
   style: z.tuple([coverStyleSchema]),
   status: z.tuple([]),
   alive: z.tuple([]),
-  cover: z.tuple([]),
+  cover: z.tuple([z.enum(COVER_CAUSES)]),
+  pause: z.tuple([z.boolean()]),
+  trim: z.tuple([z.number().nonnegative(), z.number().positive()]),
+  cancelTrim: z.tuple([]),
   preview: z.tuple([z.boolean()]),
   arm: z.tuple([idSchema]),
   pulse: z.tuple([idSchema]),
@@ -66,6 +76,7 @@ export function registerIpc(
   onAlive: () => void,
   assistant: Assistant,
   tools: ToolRunner,
+  trimmer: Trimmer,
 ): void {
   const handlers: Handlers = {
     windows: () => picker.list(window.getMediaSourceId()),
@@ -79,7 +90,14 @@ export function registerIpc(
     style: (style) => studio.setStyle(style),
     status: () => guard.status,
     alive: onAlive,
-    cover: () => studio.cover(),
+    cover: (why) => {
+      if (studio.recording && why !== 'change')
+        logger.info('Covered by the dashboard:', why)
+      return studio.cover()
+    },
+    pause: (on) => studio.pause(on),
+    trim: (from, to) => trimmer.trim(from, to),
+    cancelTrim: () => trimmer.cancel(),
     preview: (demo) => studio.preview(demo),
     arm: (session) => studio.arm(session),
     pulse: (session) => studio.pulse(session),

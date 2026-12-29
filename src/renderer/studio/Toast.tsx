@@ -1,12 +1,21 @@
-import { CircleCheck, FolderOpen, Info, Play, Trash2, X } from 'lucide-react'
+import {
+  CircleCheck,
+  FolderOpen,
+  Info,
+  Play,
+  Scissors,
+  Trash2,
+  X,
+} from 'lucide-react'
 import type { StudioController, StudioState } from './studio-controller'
 
 interface Props {
   controller: StudioController
   state: StudioState
+  onTrim: () => void
 }
 
-export function Toast({ controller, state }: Props) {
+export function Toast({ controller, state, onTrim }: Props) {
   const { notice, saved, phase } = state
   const finished = saved && phase === 'idle'
   return (
@@ -21,6 +30,10 @@ export function Toast({ controller, state }: Props) {
           >
             <Play aria-hidden />
             Play
+          </button>
+          <button id="trim" onClick={onTrim}>
+            <Scissors aria-hidden />
+            Trim
           </button>
           <button onClick={() => void controller.revealRecording()}>
             <FolderOpen aria-hidden />

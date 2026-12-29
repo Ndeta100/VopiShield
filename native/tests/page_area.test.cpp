@@ -6,15 +6,17 @@ using wgc::PageArea;
 
 int main() {
     const Area page{1, 87, 800, 600}, lower{1, 120, 800, 600};
+    // Smaller on every side while the page moves.
+    const Area moving{1 + 8, 120 + 8, 800 - 8, 600 - 8};
     {
         PageArea area;
         CHECK(!area.next(0, {}, 48));
         CHECK(area.next(10, page, 48) == page);
         // A bookmarks bar appears: hidden at once.
-        CHECK(area.next(5000, lower, 48) == lower);
+        CHECK(area.next(5000, lower, 48) == moving);
         // It goes away: shown again only after a while.
-        CHECK(area.next(5100, page, 48) == lower);
-        CHECK(area.next(5599, page, 48) == lower);
+        CHECK(area.next(5100, page, 48) == moving);
+        CHECK(area.next(5599, page, 48) == moving);
         CHECK(area.next(5601, page, 48) == page);
     }
     {

@@ -4,7 +4,7 @@ VopiCapture.node runs on a worker thread in the Electron main process. It accept
 
 ## Frame lifetime
 
-1. C++ binds the window and checks process and thread identity, visibility and minimization. A free-threaded Windows Graphics Capture pool supplies BGRA frames. Content-size or format changes invalidate the capture.
+1. C++ binds the window and checks process and thread identity, visibility and minimization. A free-threaded Windows Graphics Capture pool supplies BGRA frames. A new size or minimizing drops every picture and shows only the cover. Capture starts again once the size has been the same for 150 ms. Format changes invalidate the capture. Main is told about a new size before it receives a picture of it, and withdraws the approval when the user has drawn areas.
 2. Copy the frame to a private D3D11 texture. Clear a second private texture to opaque black and copy only unmasked regions into it. Copy this masked texture to a free preview slot. Wait for the GPU event query before returning a handle. Close the Windows capture frame after copying.
 3. The worker passes dimensions, a mask revision, a slot number and an NT handle to Electron main in the same process. Main imports the handle and transfers the texture to a sandboxed preload. Preview and output have separate pools of three slots each, with one request at a time per path. The worker reuses a slot after Electron releases all references.
 4. Preload draws into an inert template fragment outside the displayed page. Preload accepts only the active capture ID and mask revision. The canvas compositor reapplies the same black rectangles. Only the composited preview is displayed. The recording path requests a separate texture after [guard](../guard/README.md) approval.

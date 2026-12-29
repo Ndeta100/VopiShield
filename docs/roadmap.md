@@ -13,7 +13,7 @@
 - [x] Choose the color of hidden parts, or a frosted look.
 - [x] Add an assistant that uses the user's own ChatGPT or Claude plan and can only add protection.
 - [ ] Sign in with a real ChatGPT Plus or Pro account and install the extension in the Claude app. Both are tested against a stand-in only.
-- [ ] Pause and trim recordings, and keep recording when the window is resized.
+- [x] Pause and trim recordings, and keep recording when the window is resized or minimized.
 
 Keep standalone recording usable without OBS or Vopicast. The milestones below describe the native engine and optional integrations.
 

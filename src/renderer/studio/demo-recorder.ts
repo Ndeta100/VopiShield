@@ -39,8 +39,14 @@ export class DemoRecorder {
     this.#media.start(CHUNK_INTERVAL_MS)
   }
 
+  /** Also while paused: frames must go on, or the guard covers the output. */
   get active(): boolean {
-    return this.#media.state === 'recording'
+    return this.#media.state !== 'inactive'
+  }
+
+  pause(on: boolean): void {
+    if (on) this.#media.pause()
+    else this.#media.resume()
   }
 
   stop(): void {

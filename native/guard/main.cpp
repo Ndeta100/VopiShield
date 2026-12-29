@@ -15,27 +15,20 @@ using shield::Id;
 struct Window {
     HWND handle{};
     DWORD process{}, thread{};
-    LONG width{}, height{};
     bool bind(Id value) {
         handle = reinterpret_cast<HWND>(static_cast<UINT_PTR>(value));
         if (!handle)
             return true; // Synthetic practice slide.
-        RECT rect{};
         thread = GetWindowThreadProcessId(handle, &process);
-        if (!thread || !GetClientRect(handle, &rect))
-            return false;
-        width = rect.right;
-        height = rect.bottom;
-        return width > 0 && height > 0 && valid();
+        return thread && valid();
     }
+    // The capture covers a window by itself while it is minimized or resized.
     bool valid() const {
         if (!handle)
             return true;
         DWORD pid{};
-        RECT rect{};
-        return IsWindowVisible(handle) && !IsIconic(handle) &&
-               GetWindowThreadProcessId(handle, &pid) == thread && pid == process &&
-               GetClientRect(handle, &rect) && rect.right == width && rect.bottom == height;
+        return IsWindowVisible(handle) &&
+               GetWindowThreadProcessId(handle, &pid) == thread && pid == process;
     }
 };
 

@@ -44,7 +44,18 @@ int hidden(Detector &detector, std::uint64_t frame) {
 }
 } // namespace
 
+// The edge of a button or a card is not a line of text.
+void edges() {
+    const auto text = page(L"Contact maria today", 60);
+    CHECK(standsAlone({text.data(), width, height, width}, {36, 57, 240, 85}));
+    auto card = page(L"", 0);
+    for (int y = 80; y < 100; ++y)
+        std::fill_n(&card[std::size_t(y) * width + 40], 360, std::uint8_t{120});
+    CHECK(!standsAlone({card.data(), width, height, width}, {36, 88, 404, 103}));
+}
+
 int main() {
+    edges();
     CHECK(SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED)));
     const Rules all{true, true, true, {}}, none{false, false, false, {L"nothing"}};
     try {
@@ -74,6 +85,18 @@ int main() {
         const auto harmless = page(L"The quick brown fox jumps", 60);
         detector.submit(3, harmless.data(), width);
         CHECK(hidden(detector, 3) == 0);
+        // Noise like that of a video: letter-like shapes on uneven shades.
+        auto video = page(L"", 0);
+        std::uint32_t seed = 7;
+        for (int y = 60; y < 90; ++y)
+            for (int x = 40; x < 400; ++x) {
+                seed = seed * 1664525 + 1013904223;
+                const int noise = static_cast<int>(seed >> 24) % 9;
+                video[std::size_t(y) * width + x] =
+                    static_cast<std::uint8_t>((x / 7 + y / 9) % 3 ? 200 + noise : 60 + noise);
+            }
+        detector.submit(5, video.data(), width);
+        CHECK(hidden(detector, 5) == 0);
     } catch (HRESULT error) {
         CHECK(error == Detector::unavailable);
         std::puts("detector skipped: no readable language");

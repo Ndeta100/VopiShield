@@ -38,9 +38,19 @@ function reportPage(state: number) {
   post({ type: 'page', state: PAGE_STATES[state] ?? 'missing' })
 }
 
+let resized = 0
+let minimized = false
+function reportWindow(times: number, away: boolean) {
+  if (times !== resized) post({ type: 'resized' })
+  resized = times
+  if (away !== minimized) post({ type: 'minimized', on: away })
+  minimized = away
+}
+
 /** Mirrors struct Packet in addon.cpp. A zero handle means no texture. */
 function decode(packet: Buffer) {
   reportPage(packet.readUInt32LE(44))
+  reportWindow(packet.readUInt32LE(48), packet.readUInt32LE(52) !== 0)
   if (!packet.readBigUInt64LE(16)) return null
   return {
     width: packet.readUInt32LE(0),

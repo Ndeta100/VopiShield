@@ -19,7 +19,7 @@ Finds email addresses, card numbers, passwords, keys and chosen words in the cap
 3. The picture replaces the previous one when all of its text was checked. If that takes longer than 110 ms, unread lines are covered first and shown later when they are harmless.
 4. Newer pictures replace waiting ones. Under load the frame rate drops, but unchecked text on a plain background is not shown.
 
-A line on a plain background that looks like text but cannot be read is covered. While a page scrolls, new lines stay covered until they look the same in two pictures, because a line that is cut off by an edge cannot be judged.
+A line that looks like text but cannot be read is covered, if its background has one exact shade and it has empty space above and below. Video and photos never have that, and neither do the edges of buttons. While a page scrolls, new lines stay covered until they look the same in two pictures, because a line that is cut off by an edge cannot be judged.
 
 ## Limits
 

@@ -37,6 +37,11 @@ function setup() {
     onAssistant: () => () => {},
     onTool: () => () => {},
     onPage: () => () => {},
+    onMinimized: () => () => {},
+    onTrimmed: () => () => {},
+    pause: vi.fn(() => Promise.resolve(true)),
+    trim: vi.fn(() => Promise.resolve(true)),
+    cancelTrim: vi.fn(() => Promise.resolve()),
     status: vi.fn(() => Promise.resolve({ online: true, shortcut: true })),
     cover: vi.fn(() => Promise.resolve()),
     preview: vi.fn((): Promise<number | null> => Promise.resolve(++session)),
@@ -239,7 +244,7 @@ describe('interruptions', () => {
     await vi.waitFor(() => expect(t.state().phase).toBe('idle'))
     expect(t.api.finish).toHaveBeenCalledWith('file')
     expect(t.state().saved).toBe(true)
-    expect(t.state().notice).toContain('minimized')
+    expect(t.state().notice).toContain('window was closed')
   })
 
   test('a failed mask edit stops the recording and says why', async () => {
@@ -258,11 +263,57 @@ describe('interruptions', () => {
     expect(t.api.select).not.toHaveBeenCalled()
   })
 
-  test('a resized source is treated as lost', async () => {
-    await t.controller.loadWindow(0, 'Notes')
+  test('a resized window goes on, and an emptied one is lost', async () => {
+    await t.record()
     t.surface.width = 900
+    t.cover('resized')
+    vi.advanceTimersByTime(50)
+    expect(t.state()).toMatchObject({
+      mode: 'preview',
+      phase: 'recording',
+      sourceSize: { width: 900, height: 600 },
+    })
+    t.surface.width = 0
     vi.advanceTimersByTime(50)
     expect(t.state().mode).toBe('idle')
+  })
+
+  test('areas drawn by hand are reviewed after a resize', async () => {
+    await t.record()
+    await mask()
+    t.cover('resized')
+    expect(t.state()).toMatchObject({ mode: 'covered', phase: 'recording' })
+    expect(t.state().notice).toContain('hidden areas')
+    await t.controller.review()
+    await t.controller.resume()
+    expect(t.state()).toMatchObject({ mode: 'preview', phase: 'recording' })
+    expect(t.state().masks).toHaveLength(1)
+  })
+
+  test('the clock stands still while paused', async () => {
+    await t.record()
+    vi.advanceTimersByTime(2000)
+    await t.controller.togglePause()
+    expect(t.api.pause).toHaveBeenLastCalledWith(true)
+    vi.advanceTimersByTime(5000)
+    expect(t.state()).toMatchObject({ paused: true, seconds: 2 })
+    await t.controller.togglePause()
+    vi.advanceTimersByTime(1000)
+    expect(t.state()).toMatchObject({ paused: false, seconds: 3 })
+    await t.controller.togglePause()
+    await t.controller.stopRecording()
+    expect(t.state().paused).toBe(false)
+  })
+
+  test('only a finished recording can be trimmed', async () => {
+    await t.record()
+    expect(await t.controller.trimRecording(1, 2)).toBe(false)
+    await t.controller.stopRecording()
+    expect(await t.controller.trimRecording(1, 2)).toBe(true)
+    expect(t.api.trim).toHaveBeenCalledExactlyOnceWith(1, 2)
+    expect(t.state()).toMatchObject({ trimming: null, saved: true })
+    t.api.trim.mockResolvedValueOnce(false)
+    expect(await t.controller.trimRecording(1, 2)).toBe(false)
   })
 
   test('losing the guard disables recording', async () => {

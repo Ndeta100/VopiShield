@@ -132,9 +132,10 @@ private:
         if (!page)
             return {};
         const Area inside = page->overlap(bounds);
-        // One pixel less on each side: borders can be shared.
-        return Area{inside.left - bounds.left + 1, inside.top - bounds.top + 1,
-                    inside.right - bounds.left - 1, inside.bottom - bounds.top - 1};
+        // Less on each side: borders can be shared, and Edge rounds corners.
+        constexpr long inset = 3;
+        return Area{inside.left - bounds.left + inset, inside.top - bounds.top + inset,
+                    inside.right - bounds.left - inset, inside.bottom - bounds.top - inset};
     }
 
     static long long size(const Area &area) {

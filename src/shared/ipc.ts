@@ -31,7 +31,17 @@ export type UpdateResult =
   | { status: 'downloaded'; version: string }
 
 /** Why the main process latched the cover. */
-export type CoverReason = 'shortcut' | 'timeout' | 'window' | 'offline'
+export type CoverReason =
+  | 'shortcut'
+  | 'timeout'
+  | 'window'
+  | 'offline'
+  /** The window has another size, so areas drawn by hand may be wrong. */
+  | 'resized'
+
+/** Why the dashboard covers. Only for the log. */
+export const COVER_CAUSES = ['button', 'problem', 'change'] as const
+export type CoverCause = (typeof COVER_CAUSES)[number]
 
 /**
  * Whether the selected window is a browser, and what is shown of it. Missing:
@@ -55,7 +65,9 @@ export interface IpcRequests {
   status: { args: []; result: GuardStatus }
   /** Answers the ping event: the dashboard is not frozen. */
   alive: { args: []; result: void }
-  cover: { args: []; result: void }
+  cover: { args: [why: CoverCause]; result: void }
+  /** Leaves a gap in the file. Shared outputs go on. */
+  pause: { args: [on: boolean]; result: boolean }
   preview: { args: [demo: boolean]; result: number | null }
   arm: { args: [session: number]; result: boolean }
   pulse: { args: [session: number]; result: void }
@@ -79,6 +91,9 @@ export interface IpcRequests {
   play: { args: []; result: boolean }
   /** Shows it in its folder. */
   reveal: { args: []; result: boolean }
+  /** Saves the part between two times, in seconds, as a new file. */
+  trim: { args: [from: number, to: number]; result: boolean }
+  cancelTrim: { args: []; result: void }
   /** Moves it to the recycle bin. */
   discard: { args: []; result: boolean }
   update: { args: []; result: UpdateResult }
@@ -96,6 +111,10 @@ export interface IpcEvents {
   /** Texts hidden right now. Null when Windows cannot read text. */
   hidden: [count: number | null]
   page: [state: PageState]
+  /** A minimized window has no picture. The video is dark until it is back. */
+  minimized: [on: boolean]
+  /** How much of the trimmed file is done, from 0 to 1. */
+  trimmed: [share: number]
   ping: []
   assistant: [state: AssistantState]
   /** The assistant wants to use a tool. Answered with done. */
@@ -113,7 +132,8 @@ export interface ShieldApi {
   setHiding(rules: Hiding): Promise<void>
   setStyle(style: CoverStyle): Promise<void>
   status(): Promise<GuardStatus>
-  cover(): Promise<void>
+  cover(why: CoverCause): Promise<void>
+  pause(on: boolean): Promise<boolean>
   preview(demo: boolean): Promise<number | null>
   arm(session: number): Promise<boolean>
   pulse(session: number): Promise<void>
@@ -129,6 +149,9 @@ export interface ShieldApi {
   speakers(): Promise<string[]>
   play(): Promise<boolean>
   reveal(): Promise<boolean>
+  trim(from: number, to: number): Promise<boolean>
+  cancelTrim(): Promise<void>
+  onTrimmed(listener: (share: number) => void): () => void
   discard(): Promise<boolean>
   update(): Promise<UpdateResult>
   assistant(): Promise<AssistantState>
@@ -140,5 +163,6 @@ export interface ShieldApi {
   onEnded(listener: (target: OutputTarget) => void): () => void
   onHidden(listener: (count: number | null) => void): () => void
   onPage(listener: (state: PageState) => void): () => void
+  onMinimized(listener: (on: boolean) => void): () => void
   onCover(listener: (reason: CoverReason, session: number) => void): () => void
 }

@@ -1,5 +1,7 @@
 import {
   AppWindow,
+  Pause,
+  Play,
   PanelTop,
   ChevronDown,
   Shield,
@@ -85,6 +87,18 @@ export function Dock({ controller, state, icon, onPick }: Props) {
           </button>
         )}
         <RecordButton controller={controller} state={state} />
+        {state.phase === 'recording' && (
+          <button
+            id="pause"
+            className="action"
+            aria-pressed={state.paused}
+            title="Leaves a gap in the file. Shared outputs go on."
+            onClick={() => void controller.togglePause()}
+          >
+            <i>{state.paused ? <Play aria-hidden /> : <Pause aria-hidden />}</i>
+            {state.paused ? 'Continue' : 'Pause'}
+          </button>
+        )}
         <button
           id="video-audio"
           className="action"

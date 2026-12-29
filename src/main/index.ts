@@ -17,6 +17,8 @@ import { prepareCamera } from './recording/camera-setup'
 import { openDemoFile } from './recording/demo-file'
 import { createProbe, selectEncoder } from './recording/encoding'
 import { launchRecorder } from './recording/native-recorder'
+import { registerRecordingScheme, serveRecording } from './recording/playback'
+import { Trimmer } from './recording/trimmer'
 import { SpeakerList } from './recording/speakers'
 import { StudioSession } from './studio-session'
 import { createMainWindow, loadDashboard } from './window'
@@ -49,9 +51,12 @@ const testAccount = {
 if (smokeTest)
   process.env['VOPISHIELD_PIPE'] = `\\\\.\\pipe\\vopishield-test-${process.pid}`
 
+registerRecordingScheme()
+
 let window: BrowserWindow | null = null
 let guard: GuardClient | null = null
 let studio: StudioSession | null = null
+let trimmer: Trimmer | null = null
 
 async function chooseDestination(
   parent: BrowserWindow,
@@ -88,7 +93,7 @@ function createStudio(
         destination,
         createProbe(paths.recorder, paths.ffmpeg, planOf),
       ),
-    startCapture: (hwnd, id, hiding, style, onLoss) => {
+    startCapture: (hwnd, id, hiding, style, onLoss, onResized) => {
       const workerData: CaptureWorkerData = {
         hwnd,
         addon: paths.capture,
@@ -100,6 +105,14 @@ function createStudio(
         onLoss,
         onHidden: (count) => sendEvent(parent, 'hidden', count),
         onPage: (state) => sendEvent(parent, 'page', state),
+        onResized: () => {
+          logger.info('The window has a new size')
+          onResized()
+        },
+        onMinimized: (on) => {
+          logger.info(on ? 'The window is minimized' : 'The window is back')
+          sendEvent(parent, 'minimized', on)
+        },
       })
     },
     startRecorder: (options) => {
@@ -168,7 +181,15 @@ function recoverFromCrash(
     lastCrash = now
     void finished.then(async () => {
       if (parent.isDestroyed()) return
-      if (!repeated) return loadDashboard(parent, devServer)
+      if (!repeated) {
+        await loadDashboard(parent, devServer)
+        // The new page can stay without a picture until the window is shown again.
+        if (!parent.isDestroyed() && !parent.isMinimized()) {
+          parent.hide()
+          parent.showInactive()
+        }
+        return
+      }
       // Nothing is left to watch. It would only report the same end again.
       heartbeat.stop()
       await dialog.showMessageBox(parent, {
@@ -195,6 +216,13 @@ async function start(): Promise<void> {
   studio = session
 
   const tools = new ToolRunner((id, call) => sendEvent(main, 'tool', id, call))
+  trimmer = new Trimmer(
+    nativePaths().ffmpeg,
+    () => session.lastFile,
+    (file) => session.replaceLastFile(file),
+    (share) => sendEvent(main, 'trimmed', share),
+  )
+  serveRecording(main.webContents.session, () => session.lastFile)
   const heartbeat = recoverFromCrash(main, session, tools)
   main.webContents.on('destroyed', () => session.disconnect())
   confirmClose(main, session)
@@ -211,6 +239,7 @@ async function start(): Promise<void> {
       ...(smokeTest ? { test: testAccount } : {}),
     }),
     tools,
+    trimmer,
   )
 
   await guardClient.request('C')
@@ -241,6 +270,7 @@ if (app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
     // The recorder finalizes its file by itself once its input pipe closes.
+    trimmer?.cancel()
     void studio?.finishAll()
     guard?.close()
   })

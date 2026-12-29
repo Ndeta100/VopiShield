@@ -1,4 +1,5 @@
 import type {
+  CoverCause,
   CoverReason,
   PageState,
   RecordingInfo,
@@ -76,6 +77,14 @@ export interface StudioState {
   style: CoverStyle
   /** Whether the window is a browser whose tabs can be hidden. */
   page: PageState
+  /** A minimized window has no picture, so the video is dark. */
+  minimized: boolean
+  /** The file has a gap from now on. Shared outputs go on. */
+  paused: boolean
+  /** How much of a trimmed copy is done, from 0 to 1. Null when idle. */
+  trimming: number | null
+  /** Counts finished files, so that the player never shows an old one. */
+  files: number
   /** The file being recorded. */
   info: RecordingInfo | null
   shares: Readonly<Record<ShareTarget, SharePhase>>
@@ -104,6 +113,10 @@ export const INITIAL_STATE: StudioState = {
   hidden: 0,
   style: DEFAULT_COVER_STYLE,
   page: 'none',
+  minimized: false,
+  paused: false,
+  trimming: null,
+  files: 0,
   info: null,
   shares: { live: 'off', camera: 'off', sound: 'off' },
   speakers: [],
@@ -155,7 +168,10 @@ const RECOVERY_DELAY_MS = 300
 const STALL_WINDOW_MS = 30_000
 const MAX_STALLS = 3
 const SAVED = 'Recording saved to your chosen file.'
-const WINDOW_LOST = 'The window was closed, minimized or resized.'
+const SHIELD_ON = 'Shield on. Review the window before resuming.'
+const WINDOW_LOST = 'The window was closed.'
+const WINDOW_RESIZED =
+  'The window has a new size. Check your hidden areas, then resume.'
 const MASK_FAILED = 'An area could not be hidden.'
 const FILE_GONE = 'The recording is no longer available.'
 const INTERRUPTED = 'Recording interrupted. The file may be incomplete.'
@@ -239,6 +255,12 @@ export class StudioController {
     void this.#api.setHiding(hiding)
     const offHidden = this.#api.onHidden((hidden) => this.#set({ hidden }))
     const offPage = this.#api.onPage((page) => this.#set({ page }))
+    const offMinimized = this.#api.onMinimized((minimized) =>
+      this.#set({ minimized }),
+    )
+    const offTrimmed = this.#api.onTrimmed((share) => {
+      if (this.#state.trimming !== null) this.#set({ trimming: share })
+    })
     this.#api.status().then(
       ({ online, shortcut }) => this.#set({ online, shortcut }),
       () => this.#set({ online: false, shortcut: false }),
@@ -258,6 +280,8 @@ export class StudioController {
     return () => {
       offHidden()
       offPage()
+      offMinimized()
+      offTrimmed()
       offLoss()
       offEnded()
       offCover()
@@ -301,14 +325,14 @@ export class StudioController {
   }
 
   /** Covers this recording immediately. */
-  hide(notice = 'Shield on. Review the window before resuming.'): void {
-    this.#invalidate()
+  hide(notice = ''): void {
+    this.#invalidate(notice ? 'problem' : 'button')
     this.#drag = null
     drawCover(context2d(this.#output))
     this.#coverPreview()
     if (this.#source) this.#set({ mode: 'covered' })
     else this.#reset()
-    this.notify(notice)
+    this.notify(notice || SHIELD_ON)
   }
 
   /** Shows a private preview while the output stays covered. */
@@ -518,6 +542,34 @@ export class StudioController {
     this.#finished(await this.#api.finish('file').catch(() => false))
   }
 
+  /** Pauses or continues the file. */
+  async togglePause(): Promise<void> {
+    const { phase, paused } = this.#state
+    if (phase !== 'recording') return
+    if (this.#demo) this.#demo.pause(!paused)
+    else if (!(await this.#api.pause(!paused).catch(() => false))) return
+    if (this.#state.phase === 'recording') this.#set({ paused: !paused })
+  }
+
+  /** Saves a part of the last file as a new one. Times are in seconds. */
+  async trimRecording(from: number, to: number): Promise<boolean> {
+    if (this.#state.trimming !== null || !this.#state.saved) return false
+    this.#set({ trimming: 0 })
+    const ok = await this.#api.trim(from, to).catch(() => false)
+    this.#set({
+      trimming: null,
+      ...(ok && {
+        files: this.#state.files + 1,
+        notice: 'Trimmed copy saved. The full recording is still there.',
+      }),
+    })
+    return ok
+  }
+
+  cancelTrim(): void {
+    void this.#api.cancelTrim()
+  }
+
   async playRecording(): Promise<void> {
     if (!(await this.#api.play().catch(() => false))) this.notify(FILE_GONE)
   }
@@ -591,6 +643,8 @@ export class StudioController {
     this.#set({
       info: null,
       saved: true,
+      files: this.#state.files + 1,
+      paused: false,
       phase: 'idle',
       seconds: 0,
       notice: ok ? saved : INTERRUPTED,
@@ -598,7 +652,7 @@ export class StudioController {
   }
 
   /** Withdraws the approval here and in the main process. */
-  #invalidate(): void {
+  #invalidate(why: CoverCause = 'change'): void {
     this.#epoch++
     if (this.#session !== null) this.#retired = this.#session
     this.#session = null
@@ -606,7 +660,7 @@ export class StudioController {
     this.#inflight = null
     clearTimeout(this.#deadline)
     clearInterval(this.#pulse)
-    this.#api.cover().catch(() => {})
+    this.#api.cover(why).catch(() => {})
   }
 
   #reset(): void {
@@ -625,6 +679,7 @@ export class StudioController {
       sourceName: '',
       sourceSize: null,
       page: 'none',
+      minimized: false,
     })
   }
 
@@ -679,6 +734,9 @@ export class StudioController {
         break
       case 'timeout':
         if (!stale) this.#stalled()
+        break
+      case 'resized':
+        if (this.#state.masks.length) this.hide(WINDOW_RESIZED)
         break
       case 'offline':
         this.#set({ online: false, shortcut: false })
@@ -805,11 +863,14 @@ export class StudioController {
   }
 
   #startClock(): void {
-    const start = Date.now()
-    this.#clock = setInterval(
-      () => this.#set({ seconds: Math.floor((Date.now() - start) / 1000) }),
-      CLOCK_INTERVAL_MS,
-    )
+    let recorded = 0
+    let last = Date.now()
+    this.#clock = setInterval(() => {
+      const now = Date.now()
+      if (!this.#state.paused) recorded += now - last
+      last = now
+      this.#set({ seconds: Math.floor(recorded / 1000) })
+    }, CLOCK_INTERVAL_MS)
   }
 
   #startDemo(): void {
@@ -843,8 +904,12 @@ export class StudioController {
       native &&
       (source.width !== sourceSize?.width ||
         source.height !== sourceSize.height)
-    )
-      return this.#lost()
+    ) {
+      // Emptied by the preload script when the window is gone.
+      if (!source.width || !source.height) return this.#lost()
+      const { width, height } = source
+      this.#set({ sourceSize: { width, height } })
+    }
     try {
       const context = this.#previewContext(this.#preview)
       // The GPU has already covered a real window.

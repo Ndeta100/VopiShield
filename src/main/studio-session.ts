@@ -31,6 +31,7 @@ export interface StudioDependencies {
     hiding: Hiding,
     style: CoverStyle,
     onLoss: () => void,
+    onResized: () => void,
   ): WindowCapture
   startRecorder(options: {
     destination: string | null
@@ -84,6 +85,8 @@ export class StudioSession {
   readonly #deps: StudioDependencies
   #capture: WindowCapture | null = null
   #windowId: number | null = null
+  /** Whether the user drew areas on the current window. */
+  #masked = false
   /** Everything is hidden until the dashboard says otherwise. */
   #hiding = DEFAULT_HIDING
   #style = DEFAULT_COVER_STYLE
@@ -117,6 +120,7 @@ export class StudioSession {
     this.#capture?.stop()
     this.#capture = null
     this.#windowId = null
+    this.#masked = false
   }
 
   fault(reason: CoverReason, session: number): void {
@@ -147,13 +151,28 @@ export class StudioSession {
         void this.#deps.guard.request('C')
         this.#deps.notifyCaptureLost(id)
       },
+      () => this.#resized(),
     )
     return true
   }
 
   updateMasks(id: number, revision: number, masks: Mask[]): boolean {
     if (!this.#capture || !this.#deps.guard.status.online) return false
-    return this.#capture.update(id, revision, masks)
+    const ok = this.#capture.update(id, revision, masks)
+    if (ok) this.#masked = masks.length > 0
+    return ok
+  }
+
+  /**
+   * Text and browser tabs are found again at the new size. Areas drawn by hand
+   * may cover the wrong place, so the user has to look at them first.
+   */
+  #resized(): void {
+    if (!this.#masked) return
+    const session = this.#route?.session ?? 0
+    this.revoke()
+    void this.#deps.guard.request('C')
+    this.#deps.notifyCover('resized', session)
   }
 
   setHiding(rules: Hiding): void {
@@ -268,6 +287,13 @@ export class StudioSession {
     return { encoder: 'Chromium · VP8', format: 'WebM', video: DEMO_VIDEO }
   }
 
+  /** Pauses the file only. The practice slide is paused by the dashboard. */
+  pause(on: boolean): boolean {
+    const recorder = this.#recorders.get('file')
+    recorder?.pause(on)
+    return recorder !== undefined
+  }
+
   write(data: ArrayBuffer): void {
     if (!this.#demoFile) throw new Error('Not recording')
     this.#demoFile.write(data)
@@ -308,6 +334,11 @@ export class StudioSession {
 
   forgetLastFile(): void {
     this.#lastFile = null
+  }
+
+  /** A trimmed copy takes the place of the recording. */
+  replaceLastFile(file: string): void {
+    this.#lastFile = file
   }
 
   /** Test hook: see WindowCapture.pausePreview. */

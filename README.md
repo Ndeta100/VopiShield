@@ -1,6 +1,6 @@
 # VopiShield · standalone Windows alpha
 
-Select a window, hide what is private, then record it locally or share it through OBS, Zoom, Teams or Discord. If anything stalls, crashes or changes size, the output goes dark until you review it. This build requires Windows and Node.js with npm.
+Select a window, hide what is private, then record it locally or share it through OBS, Zoom, Teams or Discord. If anything stalls or crashes, the output goes dark. This build requires Windows and Node.js with npm.
 
 ## Start
 
@@ -10,9 +10,10 @@ Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture mo
 2. **Private text is hidden for you**: email addresses, card numbers, passwords and keys. Add names or other words under **Hide automatically**.
 3. **Recording a browser?** Click **Hide tabs** to keep its tabs, address bar, bookmarks and side panels out of the video. Tested with Chrome, Edge and Firefox.
 4. **Drag over anything else you want to hide.** It is covered in the video. **Hide area** does the same with one click. You can add, move or remove areas while recording too.
-5. **Record**, pick a file name, and press **Stop recording** when you are done. Play the file back before you share it.
+5. **Record**, pick a file name, and press **Stop recording** when you are done. **Pause** leaves a gap in the file.
+6. **Trim** the start and the end if you like. This saves a copy without the parts you cut, and keeps the full recording. Play the file back before you share it.
 
-If the window is closed, minimized or resized, the recording stops and is saved at that point. **Shield now**, or **Ctrl + Shift + F9**, blacks out the whole picture until you choose **Review window** and **Resume output**. After a short stall of the computer the picture goes dark and continues by itself.
+You can resize or minimize the window while recording. The video keeps its size, and is dark while the window changes or is minimized. If you drew your own areas, it stays dark until you have checked them at the new size. Closing the window ends the recording and saves it. **Shield now**, or **Ctrl + Shift + F9**, blacks out the whole picture until you choose **Review window** and **Resume output**. After a short stall of the computer the picture goes dark and continues by itself.
 
 ## Share it live
 
@@ -66,7 +67,7 @@ The native recorder keeps writing a dark cover when the interface stalls or appr
 
 ## Native window capture
 
-The [C++ module](native/capture/README.md) captures the selected window only. Minimizing, resizing or closing it can disconnect the source. Restore it and select it again. Unsupported capture fails without switching to the desktop.
+The [C++ module](native/capture/README.md) captures the selected window only. Closing it disconnects the source. Unsupported capture fails without switching to the desktop.
 
 ## GPU privacy masks
 

@@ -30,6 +30,7 @@ class PageArea {
 
 public:
     static constexpr std::uint64_t settle = 500;
+    static constexpr long margin = 8;
     // While a page loads there can be no page for a moment.
     static constexpr std::uint64_t patience = 1500;
 
@@ -65,6 +66,11 @@ private:
         for (const Seen &one : seen)
             area = area.overlap(one.area);
         area.top += band;
+        // A page that moves can leave a gap for a moment, where the browser
+        // itself is visible.
+        if (seen.size() > 1)
+            area = {area.left + margin, area.top + margin, area.right - margin,
+                    area.bottom - margin};
         if (area.empty())
             return {};
         return area;

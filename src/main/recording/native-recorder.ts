@@ -10,6 +10,8 @@ export interface NativeRecorder {
   cover(): void
   arm(session: number): boolean
   pulse(session: number): void
+  /** Writes nothing while paused. The approval stays as it is. */
+  pause(on: boolean): void
   /** Resolves to true only when the file was finalized cleanly. */
   stop(): Promise<boolean>
 }
@@ -150,6 +152,9 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
     },
     pulse(id) {
       if (id === session && online && !stopping) send(`H ${id}`)
+    },
+    pause(on) {
+      if (online && !stopping) send(on ? 'Z 1' : 'Z 2')
     },
     async stop() {
       stopping = true

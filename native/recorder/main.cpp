@@ -86,6 +86,12 @@ struct Recorder {
         else
             encoder.write(approved ? gpu.picture.data() : gpu.cover.data());
     }
+    void skip() {
+        if (!soundPipe)
+            return;
+        sound->poll(samples);
+        samples.take(Samples::rate / gpu.config.fps, false);
+    }
     bool finish() {
         if (live || camera || speaker)
             return true;
@@ -97,7 +103,8 @@ struct Recorder {
         return encoder.finish();
     }
     Id session{}, seq{}, pulse{}, fresh{}, requested{};
-    bool armed{}, valid{}, waiting{}, quit{};
+    // While paused, frames are still requested, so that it continues at once.
+    bool armed{}, valid{}, waiting{}, quit{}, paused{};
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     std::string partial;
 
@@ -143,6 +150,9 @@ struct Recorder {
             seq = 0;
             pulse = fresh = GetTickCount64();
             armed = true;
+        } else if (op == 'Z') {
+            // Z 1 pauses the file, Z 2 continues it.
+            paused = id == 1;
         } else if (op == 'H') {
             if (armed && session == id)
                 pulse = GetTickCount64();
@@ -200,7 +210,7 @@ struct Recorder {
         start(exe, path, audioSource, device);
         write(false);
         send("READY");
-        const auto start = Clock::now();
+        auto start = Clock::now();
         Id tick = 1, frames = 0, covers = 0;
         while (!quit) {
             drain();
@@ -217,6 +227,12 @@ struct Recorder {
                 requested = GetTickCount64();
                 waiting = true;
                 send("REQUEST", session, ++seq);
+            }
+            if (paused) {
+                // The clock of the file stands still, and its sound is lost.
+                start += std::chrono::microseconds(1000000 / gpu.config.fps);
+                skip();
+                continue;
             }
             // A missing producer never disables the local cover clock.
             if (!valid)
