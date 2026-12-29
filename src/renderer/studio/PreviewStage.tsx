@@ -2,7 +2,12 @@ import { Eye, Monitor, Play, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent } from 'react'
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from '../../shared/limits'
 import { toCanvas } from '../lib/frames'
-import type { StudioController, StudioState } from './studio-controller'
+import {
+  isBusy,
+  isSharing,
+  type StudioController,
+  type StudioState,
+} from './studio-controller'
 
 const pointerPosition = (event: PointerEvent<HTMLCanvasElement>) =>
   toCanvas(
@@ -13,10 +18,12 @@ const pointerPosition = (event: PointerEvent<HTMLCanvasElement>) =>
 const formatTime = (seconds: number) =>
   new Date(seconds * 1000).toISOString().slice(11, 19)
 
-function statusLabel({ phase, mode, seconds }: StudioState): string {
+function statusLabel(state: StudioState): string {
+  const { phase, mode, seconds } = state
   if (phase === 'warming') return 'STARTING…'
   if (phase === 'recording') return '●  ' + formatTime(seconds)
-  return mode === 'covered' ? 'SHIELD ON' : 'PRIVATE'
+  if (mode === 'covered') return 'SHIELD ON'
+  return isSharing(state) && mode === 'preview' ? '●  SHARING' : 'PRIVATE'
 }
 
 interface Props {
@@ -29,7 +36,10 @@ export function PreviewStage({ controller, state, onPick }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => controller.mount(canvas.current!), [controller])
   const { mode, phase, drawing, native, sourceName } = state
-  const recording = phase === 'warming' || phase === 'recording'
+  const visible =
+    phase === 'warming' ||
+    phase === 'recording' ||
+    (isSharing(state) && mode === 'preview')
 
   return (
     <>
@@ -37,7 +47,7 @@ export function PreviewStage({ controller, state, onPick }: Props) {
         <Eye aria-hidden />
         {sourceName && native ? 'Windows Graphics Capture' : 'Video preview'}
         <span className="spacer" />
-        <small className={recording ? 'red' : ''}>{statusLabel(state)}</small>
+        <small className={visible ? 'red' : ''}>{statusLabel(state)}</small>
       </div>
       <div className="stage">
         <canvas
@@ -61,7 +71,7 @@ export function PreviewStage({ controller, state, onPick }: Props) {
           <div className="review">
             Output covered
             <button onClick={() => void controller.resume()}>
-              {phase === 'idle' ? 'Show preview' : 'Resume recording'}
+              {isBusy(state) ? 'Resume output' : 'Show preview'}
             </button>
           </div>
         )}
@@ -81,7 +91,7 @@ const HEADINGS = {
 
 function EmptyStage({ controller, state, onPick }: Props) {
   const mode = state.mode as keyof typeof HEADINGS
-  const busy = state.phase !== 'idle'
+  const busy = isBusy(state)
   return (
     <div className="empty">
       <div className="emblem">
@@ -94,7 +104,7 @@ function EmptyStage({ controller, state, onPick }: Props) {
       {mode === 'idle' && (
         <p>
           {busy
-            ? 'Stop recording to select a new source.'
+            ? 'Stop every output to select a new source.'
             : 'Start with a window or try a sample slide.'}
         </p>
       )}

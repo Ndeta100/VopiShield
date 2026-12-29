@@ -8,6 +8,7 @@ import {
   videoSettingsSchema,
 } from '../shared/schemas'
 import type { GuardClient } from './guard/guard-client'
+import type { SpeakerList } from './recording/speakers'
 import type { StudioSession } from './studio-session'
 import { checkForUpdate } from './updater'
 import type { WindowPicker } from './window-picker'
@@ -24,9 +25,15 @@ const payloads = {
   arm: z.tuple([idSchema]),
   pulse: z.tuple([idSchema]),
   frame: z.tuple([idSchema, idSchema]),
-  begin: z.tuple([z.boolean(), videoSettingsSchema, outputSchema]),
+  begin: z.tuple([
+    z.boolean(),
+    videoSettingsSchema,
+    outputSchema,
+    z.int().nonnegative().nullable(),
+  ]),
   write: z.tuple([z.instanceof(ArrayBuffer)]),
-  finish: z.tuple([]),
+  finish: z.tuple([outputSchema]),
+  speakers: z.tuple([]),
   reveal: z.tuple([]),
   discard: z.tuple([]),
   update: z.tuple([]),
@@ -43,6 +50,7 @@ export function registerIpc(
   studio: StudioSession,
   guard: GuardClient,
   picker: WindowPicker,
+  speakers: SpeakerList,
 ): void {
   const handlers: Handlers = {
     windows: () => picker.list(window.getMediaSourceId()),
@@ -58,9 +66,11 @@ export function registerIpc(
     arm: (session) => studio.arm(session),
     pulse: (session) => studio.pulse(session),
     frame: (session, sequence) => studio.approveDemoFrame(session, sequence),
-    begin: (native, settings, target) => studio.begin(native, settings, target),
+    begin: (native, settings, target, speaker) =>
+      studio.begin(native, settings, target, speakers.id(speaker)),
     write: (data) => studio.write(data),
-    finish: () => studio.finish(),
+    finish: (target) => studio.finish(target),
+    speakers: () => speakers.list(),
     reveal: () => {
       const file = studio.lastFile
       if (file) shell.showItemInFolder(file)

@@ -12,6 +12,8 @@ Use synthetic windows with moving frame IDs and a unique fake secret on a second
 | Kill engine, stall frames or reset GPU                   | Receiver covers on fault or deadline and stays covered |
 | Deliver a delayed approval or stale frame                | No old video reappears                                 |
 | Change scene, save replay or record vertical output      | Protected regions remain hidden in every new frame     |
+| Stop or crash one of several outputs                     | The others continue, and a cover still reaches them    |
+| Start the camera while covered, or kill its process      | Only the cover appears, then the camera disappears     |
 | Speak during video cover                                 | Audio behavior matches the displayed scope             |
 
 Run at 1080p30 and 1080p60 on available AMD, Intel and NVIDIA hardware. Report untested combinations. Include an extended session, repeated interruption cycles and a clean install.

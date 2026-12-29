@@ -379,3 +379,44 @@ header [role='status'] {
   margin: 8px 0;
   accent-color: var(--mint);
 }
+
+.share {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+}
+.share + .share {
+  border-top: 1px solid var(--line);
+}
+.share > div {
+  min-width: 0;
+}
+.share strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.share p,
+.warning {
+  font-size: 13px;
+}
+.share button {
+  width: auto;
+  flex-shrink: 0;
+  padding: 8px 14px;
+}
+.share select {
+  width: 100%;
+  margin-top: 8px;
+  padding: 7px 10px;
+  font: 13px 'Segoe UI';
+  color: #f5f7fb;
+  background: #222630;
+  border: 1px solid #393e49;
+  border-radius: 8px;
+}
+.warning {
+  color: #ffd79a;
+  margin-top: 8px;
+}

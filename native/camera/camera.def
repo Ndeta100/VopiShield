@@ -1,0 +1,4 @@
+LIBRARY VopiCamera
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

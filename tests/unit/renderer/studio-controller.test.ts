@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { StudioController } from '../../../src/renderer/studio/studio-controller'
 import type { CoverReason, RecordingInfo } from '../../../src/shared/ipc'
+import type { OutputTarget } from '../../../src/shared/schemas'
 
 function fakeCanvas(width = 0, height = 0): HTMLCanvasElement {
   const context = new Proxy({}, { get: () => () => undefined, set: () => true })
@@ -15,6 +16,7 @@ function setup() {
   let session = 0
   let cover: (reason: CoverReason, session: number) => void = () => {}
   let lose = () => {}
+  let end: (target: OutputTarget) => void = () => {}
   const info: RecordingInfo = { encoder: 'Test', format: 'MP4' }
   const api = {
     windows: vi.fn(() => Promise.resolve(['Notes'])),
@@ -37,6 +39,11 @@ function setup() {
       lose = listener
       return () => {}
     },
+    speakers: vi.fn(() => Promise.resolve(['Cable'])),
+    onEnded: (listener: typeof end) => {
+      end = listener
+      return () => {}
+    },
     onCover: (listener: typeof cover) => {
       cover = listener
       return () => {}
@@ -56,6 +63,7 @@ function setup() {
     state: () => controller.getSnapshot(),
     cover: (reason: CoverReason, id = session) => cover(reason, id),
     lose: () => lose(),
+    end: (target: OutputTarget) => end(target),
     async record() {
       await controller.loadWindow(0, 'Notes')
       await controller.startRecording()
@@ -183,7 +191,7 @@ describe('interruptions', () => {
   test('a recorder crash ends the recording', async () => {
     await t.record()
     t.api.finish.mockResolvedValueOnce(false)
-    t.cover('recorder')
+    t.end('file')
     await vi.waitFor(() => expect(t.state().phase).toBe('idle'))
     expect(t.state().notice).toContain('incomplete')
   })
@@ -217,19 +225,108 @@ describe('masks', () => {
   })
 })
 
-describe('live output', () => {
-  const live = { encoder: 'Test', format: 'Live window' } as const
+describe('sharing', () => {
+  beforeEach(() => t.controller.loadWindow(0, 'Notes'))
 
   test('needs the same approval and leaves no file behind', async () => {
-    await t.controller.loadWindow(0, 'Notes')
-    t.api.begin.mockResolvedValueOnce(live)
-    await t.controller.startRecording('live')
-    expect(t.api.begin).toHaveBeenCalledWith(true, expect.anything(), 'live')
+    await t.controller.startShare('live')
+    expect(t.api.begin).toHaveBeenCalledWith(
+      true,
+      expect.anything(),
+      'live',
+      null,
+    )
     expect(t.api.arm).toHaveBeenCalledOnce()
+    expect(t.state().shares.live).toBe('on')
+    await t.controller.stopShare('live')
+    expect(t.api.finish).toHaveBeenCalledWith('live')
+    expect(t.state()).toMatchObject({ saved: false, shares: { live: 'off' } })
+  })
+
+  test('review stays private while only sharing', async () => {
+    await t.controller.startShare('camera')
     t.controller.hide()
-    expect(t.state().mode).toBe('covered')
+    t.api.arm.mockClear()
+    await t.controller.review()
+    expect(t.state().mode).toBe('review')
+    expect(t.api.arm).not.toHaveBeenCalled()
+    await t.controller.resume()
+    expect(t.api.arm).toHaveBeenCalledOnce()
+  })
+
+  test('stopping one output does not cover the others', async () => {
+    await t.controller.startShare('live')
+    await t.controller.startRecording()
+    expect(t.api.arm).toHaveBeenCalledOnce()
+    t.api.cover.mockClear()
     await t.controller.stopRecording()
-    expect(t.state()).toMatchObject({ phase: 'idle', saved: false })
+    expect(t.api.cover).not.toHaveBeenCalled()
+    expect(t.state()).toMatchObject({ saved: true, shares: { live: 'on' } })
+    await t.controller.stopShare('live')
+    expect(t.api.cover).toHaveBeenCalledOnce()
+  })
+
+  test('a failed recording leaves the live window approved', async () => {
+    await t.controller.startShare('live')
+    t.api.cover.mockClear()
+    t.api.begin.mockRejectedValueOnce(new Error())
+    await t.controller.startRecording()
+    expect(t.api.cover).not.toHaveBeenCalled()
+    expect(t.state()).toMatchObject({ phase: 'idle', shares: { live: 'on' } })
+  })
+
+  test('covering during the camera setup cancels it', async () => {
+    t.api.begin.mockImplementationOnce(() => {
+      t.controller.hide()
+      return Promise.resolve({ encoder: 'Test', format: 'Shared' })
+    })
+    await t.controller.startShare('camera')
+    expect(t.api.arm).not.toHaveBeenCalled()
+    expect(t.api.finish).toHaveBeenCalledWith('camera')
+    expect(t.state().shares.camera).toBe('off')
+  })
+
+  test('declining the camera setup is not an error', async () => {
+    t.api.begin.mockResolvedValueOnce(null)
+    await t.controller.startShare('camera')
+    expect(t.api.finish).not.toHaveBeenCalled()
+    expect(t.state()).toMatchObject({ notice: '', shares: { camera: 'off' } })
+  })
+
+  test('closing the live window ends only that output', async () => {
+    await t.controller.startShare('live')
+    await t.controller.startShare('camera')
+    t.end('live')
+    await vi.waitFor(() => expect(t.state().shares.live).toBe('off'))
+    expect(t.state()).toMatchObject({
+      mode: 'preview',
+      shares: { camera: 'on' },
+    })
+  })
+
+  test('masks and settings are locked', async () => {
+    await t.controller.startShare('camera')
+    await mask()
+    t.controller.updateSettings({ height: 1080 })
+    expect(t.api.setMasks).not.toHaveBeenCalled()
+    expect(t.state().settings.height).toBe(720)
+  })
+
+  test('sound waits for a device and keeps it by name', async () => {
+    await t.controller.loadSpeakers()
+    await t.controller.startShare('sound')
+    expect(t.api.begin).not.toHaveBeenCalled()
+    t.controller.chooseSpeaker(0)
+    t.api.speakers.mockResolvedValueOnce(['New', 'Cable'])
+    await t.controller.loadSpeakers()
+    expect(t.state().speaker).toBe(1)
+    await t.controller.startShare('sound')
+    expect(t.api.begin).toHaveBeenCalledWith(
+      true,
+      expect.anything(),
+      'sound',
+      1,
+    )
   })
 })
 

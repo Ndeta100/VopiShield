@@ -9,26 +9,35 @@ Double-click **Start VopiShield.cmd**. The launcher checks the guard, capture mo
 1. Choose **Try demo** for a synthetic slide or **Choose window** for a Windows app.
 2. Select **Draw mask** and drag over a fixed area. Repeat as needed. Check the preview.
 3. Choose **Record video**, select a new filename and wait for **Starting** to change to the recording timer. Existing files are never overwritten.
-4. Use **Shield now** or **Ctrl + Shift + F9** when registered. This sends a cover to this recording only. **Review window** shows a private preview while output remains covered. **Resume recording** resumes the protected feed.
+4. Use **Shield now** or **Ctrl + Shift + F9** when registered. This sends a cover to this recording only. **Review window** shows a private preview while output remains covered. **Resume output** resumes the protected feed.
 5. Press **Stop recording** and wait for confirmation before exiting. Play back your file before sharing it.
 
 ## Share it live
 
-1. Choose a window and draw your masks.
-2. Select **Go live**. A window named **VopiShield Live Output** opens.
-3. In OBS add a **Window Capture** of it. In Zoom, Teams or Discord share that window, never the whole screen.
+Choose a window, draw your masks, then use the **Share live** panel. Everything there runs at the same time as a recording, and each output starts and stops on its own.
 
-**Shield now** and every automatic cover apply to the live window as well. Closing VopiShield closes it. The live window carries no sound: use your streaming app's own audio settings. Recording and live output run one at a time.
+| Output          | How to use it                                                                                                                  | Needs                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| **Camera**      | Pick **VopiShield Camera** in Zoom, Teams, Discord, OBS or a browser                                                           | Windows 11, one-time admin step |
+| **Live window** | Share or capture the window **VopiShield Live Output**, never the whole screen                                                 | Windows 10 or 11                |
+| **Sound**       | Choose a second playback device. With a virtual cable installed, select that cable as the microphone in your meeting or in OBS | Windows 11, a second device     |
+
+**Shield now** and every automatic cover reach all outputs at once. Private review never appears in any of them.
+
+- The first time you start the camera, Windows asks for administrator approval to install it. The camera exists only while it is on, and shows a dark cover until you approve a window. Uninstalling VopiShield removes it.
+- Some apps list cameras only at startup. Start the camera first, or reopen the app.
+- Meeting apps often mirror your own view of a camera. Other people see it the right way round.
+- Windows silences a capture together with the app it comes from. Shared sound therefore plays on a second device instead of your usual speakers, where you would hear it twice.
 
 ## Masks and sound
 
 - Drag a mask to move it, or its edge to resize it. With the keyboard, select it in the list and use the arrow keys, with **Shift** to resize.
-- **App sound** records only the selected app and is muted while the shield is on. It needs Windows 11. Browsers play every tab through one app, so other tabs can be heard.
+- **App sound** records only the selected app and is muted while the shield is on. It needs Windows 11. Windows separates sound by app and not by tab, so a browser's other tabs are included. Open what you share in a different browser to keep them apart.
 - After saving, use **Show in folder** or **Delete recording**.
 
 ## Limits
 
-Use dummy information first. Masks stay at fixed coordinates. Scrolling, internal layout changes and in-window notifications can expose content outside a mask. Source loss or detected capture size change disconnects the preview and requests a cover. Stop the recording before selecting a replacement window.
+Use dummy information first. Masks stay at fixed coordinates. Scrolling, internal layout changes and in-window notifications can expose content outside a mask. Source loss or detected capture size change disconnects the preview and requests a cover. Stop every output before selecting a replacement window.
 
 The native recorder keeps writing a dark cover when the interface stalls or approvals stop. Its watchdog targets 250 ms. GPU load, buffering and encoder delays can affect timing. Longer freezes can disconnect preview and require a new window selection. Crashes can leave partial files. The demo needs a responsive interface. Other apps’ screen shares remain unchanged.
 
@@ -48,9 +57,9 @@ Window recordings default to H.264 MP4 at 30 fps. **Auto encoder** checks hardwa
 
 GPU direct keeps uncompressed video in GPU memory through masking, color conversion and H.264 encoding. Only compressed video goes to the MP4 writer. The other recording paths still transfer raw pixels through CPU memory. Game performance depends on the system and workload.
 
-The recorder receives a dedicated 1280 × 720 frame with your masks applied. The window keeps its aspect ratio, with black bars where needed. The recorder stays covered during **Review window** until you select **Resume recording**.
+The recorder receives a dedicated 1280 × 720 frame with your masks applied. The window keeps its aspect ratio, with black bars where needed. The recorder stays covered during **Review window** until you select **Resume output**.
 
-Other apps receive this output through the live window. It is not a virtual camera yet.
+Other apps receive the same output through the [camera](native/camera/README.md) or the live window.
 
 ## Native guard
 

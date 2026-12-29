@@ -3,6 +3,8 @@
 #include "direct.hpp"
 #include "audio.hpp"
 #include "live.hpp"
+#include "camera.hpp"
+#include "sound.hpp"
 #include <memory>
 #include <mmsystem.h>
 #include <chrono>
@@ -20,7 +22,7 @@ static void send(const char *type, Id session = 0, Id seq = 0) {
 static FrameStore storeFor(const std::wstring &codec) {
     if (codec == L"amf_gpu")
         return FrameStore::videoEncoder;
-    return codec == L"live" ? FrameStore::gpu : FrameStore::cpu;
+    return codec == L"live" || codec == L"sound" ? FrameStore::gpu : FrameStore::cpu;
 }
 
 struct Recorder {
@@ -29,6 +31,8 @@ struct Recorder {
     Encoder encoder;
     std::unique_ptr<DirectEncoder> direct;
     std::unique_ptr<LiveOutput> live;
+    std::unique_ptr<CameraOutput> camera;
+    std::unique_ptr<SoundOutput> speaker;
     std::unique_ptr<AppAudio> sound;
     std::unique_ptr<AudioPipe> soundPipe;
     Samples samples;
@@ -39,10 +43,22 @@ struct Recorder {
             direct->start();
         }
     }
-    void start(const wchar_t *exe, const wchar_t *path, HWND audioSource = nullptr) {
+    void start(const wchar_t *exe, const wchar_t *path, HWND audioSource = nullptr,
+               const std::wstring &device = L"") {
         if (codec == L"live") {
             live = std::make_unique<LiveOutput>(gpu);
             live->start();
+            return;
+        }
+        if (codec == L"camera") {
+            camera = std::make_unique<CameraOutput>();
+            write(false);
+            camera->start();
+            return;
+        }
+        if (codec == L"sound") {
+            speaker = std::make_unique<SoundOutput>();
+            speaker->start(audioSource, device);
             return;
         }
         if (audioSource) {
@@ -56,6 +72,10 @@ struct Recorder {
     void write(bool approved) {
         if (live)
             return live->write(approved);
+        if (camera)
+            return camera->write(approved ? gpu.picture.data() : nullptr, gpu.width, gpu.height);
+        if (speaker)
+            return speaker->write(Samples::rate / gpu.config.fps, approved);
         if (soundPipe) {
             // Sound follows exactly the same approval as the picture.
             sound->poll(samples);
@@ -67,7 +87,7 @@ struct Recorder {
             encoder.write(approved ? gpu.picture.data() : gpu.cover.data());
     }
     bool finish() {
-        if (live)
+        if (live || camera || speaker)
             return true;
         if (direct)
             direct->finish();
@@ -164,12 +184,13 @@ struct Recorder {
                 throw std::runtime_error("protocol");
         }
     }
-    bool run(const wchar_t *exe, const wchar_t *path, HWND audioSource) {
+    bool run(const wchar_t *exe, const wchar_t *path, HWND audioSource,
+             const std::wstring &device) {
         if (GetFileType(input) != FILE_TYPE_PIPE)
             return false;
         SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(GetStdHandle(STD_OUTPUT_HANDLE), HANDLE_FLAG_INHERIT, 0);
-        start(exe, path, audioSource);
+        start(exe, path, audioSource, device);
         write(false);
         send("READY");
         const auto start = Clock::now();
@@ -204,17 +225,30 @@ struct Recorder {
     }
 };
 
-// VopiRecorder <ffmpeg> <file> <codec> [height fps mbps [audio window]]
+// VopiRecorder <ffmpeg> <file> <codec> [height fps mbps [audio window [device]]]
 // VopiRecorder <ffmpeg> --probe <codec> [height fps mbps]
-// The codec "live" shows the output in a window and ignores the first two.
+// VopiRecorder --speakers
+//
+// Three codecs share the output instead of saving it, and ignore the first two
+// arguments: "live" is a window, "camera" a virtual camera, and "sound" plays
+// the audio window's app on the device given as the last argument.
 int wmain(int argc, wchar_t **argv) {
     VideoSettings settings;
-    if (argc != 4 && argc != 7 && argc != 8)
+    if (argc == 2 && std::wstring(argv[1]) == L"--speakers") {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        try {
+            playback::list();
+            return 0;
+        } catch (...) {
+            return 1;
+        }
+    }
+    if (argc != 4 && (argc < 7 || argc > 9))
         return 1;
     if (argc >= 7 && !settings.parse(argv[4], argv[5], argv[6]))
         return 1;
     HWND audioSource{};
-    if (argc == 8) {
+    if (argc >= 8) {
         wchar_t *end{};
         audioSource =
             reinterpret_cast<HWND>(static_cast<UINT_PTR>(std::wcstoull(argv[7], &end, 10)));
@@ -222,6 +256,9 @@ int wmain(int argc, wchar_t **argv) {
             return 1;
     }
     const std::wstring codec = argv[3];
+    const std::wstring device = argc == 9 ? argv[8] : L"";
+    if ((codec == L"sound") != !device.empty())
+        return 1;
     const bool probe = std::wstring(argv[2]) == L"--probe";
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     timeBeginPeriod(1);
@@ -242,7 +279,7 @@ int wmain(int argc, wchar_t **argv) {
                 for (int i = 0; i < 5; ++i)
                     recorder.write(false);
                 status = recorder.finish() ? 0 : 1;
-            } else if (recorder.run(argv[1], argv[2], audioSource))
+            } else if (recorder.run(argv[1], argv[2], audioSource, device))
                 status = 0;
         }
     } catch (HRESULT hr) {

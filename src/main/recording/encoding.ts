@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import type { VideoSettings } from '../../shared/schemas'
+import type { ShareTarget, VideoSettings } from '../../shared/schemas'
 
 export const ENCODER_NAMES = {
   amf_gpu: 'AMD AMF · GPU direct',
@@ -10,8 +10,8 @@ export const ENCODER_NAMES = {
   vp8: 'CPU · VP8',
 } as const
 export type Codec = keyof typeof ENCODER_NAMES
-/** Live output shows frames in a window and encodes nothing. */
-export type Sink = Codec | 'live'
+/** Shared outputs encode nothing. */
+export type Sink = Codec | ShareTarget
 
 /** Hardware first, CPU last. The first encoder to pass a probe wins. */
 const H264_PREFERENCE = ['amf_gpu', 'nvenc', 'amf', 'qsv', 'x264'] as const

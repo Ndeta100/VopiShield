@@ -2,6 +2,16 @@
 
 The standalone alpha uses the [native admission guard](../native/guard/README.md) with [Windows Graphics Capture](../native/capture/README.md), native D3D11 masking, a [dedicated GPU recording output](../native/capture/output.hpp) and a [native recorder](../native/recorder/README.md) with local cover and FFmpeg encoding. The local renderer receives the selected window with the current fixed masks applied. With no masks it sees the whole selected window. The recorder receives its own approved output frames. The remaining sections describe the target design for independent receivers.
 
+## Outputs
+
+Each output (file, live window, camera, sound) is its own recorder process with its own clock, 250 ms watchdog and cover. [StudioSession](../src/main/studio-session.ts) holds the single approval they share. The [frame broker](../src/main/recording/frame-broker.ts) gives requests that arrive together the same texture, so more outputs do not mean more rendering.
+
+- A cover, a timeout in any output or a lost source covers all of them.
+- An output that starts next to an approved one joins it. One that starts during a cover stays covered.
+- Stopping or losing one output leaves the others running.
+
+The [camera](../native/camera/README.md) adds a component that Windows loads into its camera service. It has a cover of its own, so it does not depend on the recorder being alive. See the [decision](decisions/0002-virtual-camera.md).
+
 ## Control path
 
 The React dashboard runs inside an isolated Electron renderer with a strict content security policy. A narrow preload bridge sends typed actions to Electron main. Main validates the sender and payload, then talks to the native engine and recorder over private child process pipes. Keep the renderer sandboxed with Node integration disabled. The engine owns the global shortcut so it can cover output while the UI is unresponsive.

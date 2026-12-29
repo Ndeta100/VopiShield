@@ -8,6 +8,7 @@ if errorlevel 1 goto failed
 :check
 if not exist build\VopiRecorder.exe goto native
 if not exist build\VopiShieldGuard.exe goto native
+if not exist build\VopiCameraSetup.exe goto native
 if exist build\VopiCapture.node goto ui
 :native
 call npm run build:native

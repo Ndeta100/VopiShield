@@ -41,8 +41,11 @@ export const maskSchema = z
 export type Mask = z.infer<typeof maskSchema>
 export const masksSchema = z.array(maskSchema).max(MAX_MASKS)
 
-/** A file on disk, or a window that OBS, Zoom or Teams can share. */
-export const outputSchema = z.enum(['file', 'live'])
+/** Outputs that other apps can use while VopiShield runs. */
+export const SHARE_TARGETS = ['live', 'camera', 'sound'] as const
+export type ShareTarget = (typeof SHARE_TARGETS)[number]
+/** Every output is independent, but all of them share one approval. */
+export const outputSchema = z.enum(['file', ...SHARE_TARGETS])
 export type OutputTarget = z.infer<typeof outputSchema>
 
 /** Session, sequence, source and revision identifiers all start at one. */

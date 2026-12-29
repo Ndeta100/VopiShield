@@ -3,9 +3,14 @@ import { useRef, useState, useSyncExternalStore } from 'react'
 import { MaskPanel } from './studio/MaskPanel'
 import { PreviewStage } from './studio/PreviewStage'
 import { RecordingBar } from './studio/RecordingBar'
+import { SharePanel } from './studio/SharePanel'
 import { ShortcutHint } from './studio/ShortcutHint'
 import { SourcePanel } from './studio/SourcePanel'
-import type { StudioController } from './studio/studio-controller'
+import {
+  isBusy,
+  isSharing,
+  type StudioController,
+} from './studio/studio-controller'
 import { WindowPicker } from './studio/WindowPicker'
 
 export function App({ controller }: { controller: StudioController }) {
@@ -42,13 +47,13 @@ export function App({ controller }: { controller: StudioController }) {
         <span role="status">
           {state.online
             ? 'Native guard online'
-            : 'Guard offline · recording disabled'}
+            : 'Guard offline · output disabled'}
         </span>
         <LockKeyhole aria-hidden />
         Local only
         <button
           className="link"
-          disabled={state.phase !== 'idle'}
+          disabled={isBusy(state)}
           onClick={() => void controller.checkForUpdate()}
         >
           Check for updates
@@ -57,7 +62,7 @@ export function App({ controller }: { controller: StudioController }) {
       <section className="title">
         <div>
           <h1>Privacy studio</h1>
-          <p>Choose a window, hide sensitive details and record locally.</p>
+          <p>Choose a window, hide sensitive details, then record or share.</p>
         </div>
         <button
           id="shield"
@@ -83,6 +88,9 @@ export function App({ controller }: { controller: StudioController }) {
             state={state}
             onPick={() => void pick()}
           />
+          {(state.native || isSharing(state)) && (
+            <SharePanel controller={controller} state={state} />
+          )}
           <MaskPanel controller={controller} state={state} />
           <ShortcutHint available={state.shortcut} />
         </aside>

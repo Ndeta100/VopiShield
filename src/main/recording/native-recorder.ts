@@ -16,17 +16,21 @@ export interface NativeRecorder {
 export interface RecorderOptions {
   binary: string
   ffmpeg: string
-  /** Null for live output. */
+  /** Null for shared outputs. */
   destination: string | null
   codec: Sink
-  /** Record this window's app. Omit for silent video. */
+  /** Capture this window's app. Omit for silent video. */
   audioWindow?: number
+  /** Where shared sound plays. */
+  speaker?: string
   settings: VideoSettings
   requestFrame: (
     session: number,
     sequence: number,
   ) => Promise<OutputSlot | null>
-  onFault: (reason: 'timeout' | 'recorder', session: number) => void
+  onFault: (reason: 'timeout', session: number) => void
+  /** The process ended without being asked to. */
+  onEnded: () => void
 }
 
 const STARTUP_TIMEOUT_MS = 10_000
@@ -38,7 +42,7 @@ const FINISH_TIMEOUT_MS = 12_500
  * finished its private copy.
  */
 export function launchRecorder(options: RecorderOptions): NativeRecorder {
-  const { requestFrame, onFault } = options
+  const { requestFrame, onFault, onEnded } = options
   const child = spawn(
     options.binary,
     [
@@ -47,6 +51,7 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
       options.codec,
       ...videoArgs(options.settings),
       ...(options.audioWindow ? [String(options.audioWindow)] : []),
+      ...(options.speaker ? [options.speaker] : []),
     ],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
   )
@@ -89,7 +94,7 @@ export function launchRecorder(options: RecorderOptions): NativeRecorder {
     ready.resolve(false)
     for (const slot of leases.values()) slot.release()
     leases.clear()
-    if (online && !stopping) onFault('recorder', session)
+    if (online && !stopping) onEnded()
     online = false
     closed.resolve(code === 0 && done)
   })

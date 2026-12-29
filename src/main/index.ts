@@ -9,9 +9,11 @@ import { launchGuard, type GuardClient } from './guard/guard-client'
 import { registerIpc, sendEvent } from './ipc'
 import { logger } from './logger'
 import { nativePaths } from './paths'
+import { prepareCamera } from './recording/camera-setup'
 import { openDemoFile } from './recording/demo-file'
 import { createProbe, selectEncoder } from './recording/encoding'
 import { launchRecorder } from './recording/native-recorder'
+import { SpeakerList } from './recording/speakers'
 import { StudioSession } from './studio-session'
 import { createMainWindow, loadDashboard } from './window'
 import { WindowPicker } from './window-picker'
@@ -59,6 +61,7 @@ function createStudio(
   return new StudioSession({
     guard: guardClient,
     openDemoFile,
+    prepareCamera: () => prepareCamera(parent, paths.cameraSetup),
     chooseDestination: (native) => chooseDestination(parent, native),
     selectEncoder: (destination, settings) =>
       selectEncoder(
@@ -71,7 +74,7 @@ function createStudio(
       return startWindowCapture(worker, parent.webContents, id, onLoss)
     },
     startRecorder: (options) => {
-      logger.info('Recording with', options.codec, options.settings)
+      logger.info('Output with', options.codec, options.settings)
       return launchRecorder({
         ...options,
         binary: paths.recorder,
@@ -80,6 +83,7 @@ function createStudio(
     },
     notifyCover: (reason, session) =>
       sendEvent(parent, 'cover', reason, session),
+    notifyEnded: (target) => sendEvent(parent, 'ended', target),
     notifyCaptureLost: (id) => sendEvent(parent, 'capture-lost', id),
   })
 }
@@ -89,8 +93,8 @@ function confirmClose(parent: BrowserWindow, session: StudioSession): void {
     if (!session.recording || smokeTest) return
     const choice = dialog.showMessageBoxSync(parent, {
       message:
-        'Recording in progress. Stop recording before closing to finish the video.',
-      buttons: ['Keep recording', 'Exit anyway'],
+        'An output is still running. Stop it before closing, so that a recording can finish.',
+      buttons: ['Keep running', 'Exit anyway'],
     })
     if (choice === 0) event.preventDefault()
   })
@@ -104,7 +108,7 @@ function recoverFromCrash(parent: BrowserWindow, session: StudioSession) {
   parent.webContents.on('render-process-gone', (_event, { reason }) => {
     logger.error('Renderer stopped:', reason)
     session.disconnect()
-    const finished = session.finish()
+    const finished = session.finishAll()
     if (reason === 'clean-exit') return
     const now = performance.now()
     const repeated = now - lastCrash < CRASH_WINDOW_MS
@@ -138,7 +142,13 @@ async function start(): Promise<void> {
   recoverFromCrash(main, session)
   main.webContents.on('destroyed', () => session.disconnect())
   confirmClose(main, session)
-  registerIpc(main, session, guardClient, new WindowPicker())
+  registerIpc(
+    main,
+    session,
+    guardClient,
+    new WindowPicker(),
+    new SpeakerList(nativePaths().recorder),
+  )
 
   await guardClient.request('C')
   await loadDashboard(main, devServer)
@@ -167,7 +177,7 @@ if (app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
     // The recorder finalizes its file by itself once its input pipe closes.
-    void studio?.finish()
+    void studio?.finishAll()
     guard?.close()
   })
   start().catch((error: unknown) => {

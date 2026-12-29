@@ -1,5 +1,9 @@
 import { ChevronRight, Monitor } from 'lucide-react'
-import type { StudioController, StudioState } from './studio-controller'
+import {
+  isBusy,
+  type StudioController,
+  type StudioState,
+} from './studio-controller'
 
 interface Props {
   controller: StudioController
@@ -8,8 +12,8 @@ interface Props {
 }
 
 export function SourcePanel({ controller, state, onPick }: Props) {
-  const { sourceName, phase, mode } = state
-  const busy = phase !== 'idle'
+  const { sourceName, mode } = state
+  const busy = isBusy(state)
   return (
     <article>
       <div className="line">

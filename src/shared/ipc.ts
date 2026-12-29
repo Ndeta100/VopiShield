@@ -7,7 +7,7 @@ export interface GuardStatus {
 
 export interface RecordingInfo {
   encoder: string
-  format: 'MP4' | 'WebM' | 'Live window'
+  format: 'MP4' | 'WebM' | 'Shared'
 }
 
 export type UpdateResult =
@@ -15,8 +15,7 @@ export type UpdateResult =
   | { status: 'downloaded'; version: string }
 
 /** Why the main process latched the cover. */
-export type CoverReason =
-  'shortcut' | 'timeout' | 'window' | 'offline' | 'recorder'
+export type CoverReason = 'shortcut' | 'timeout' | 'window' | 'offline'
 
 /** Renderer to main. The single source of truth for channel names and types. */
 export interface IpcRequests {
@@ -34,12 +33,20 @@ export interface IpcRequests {
   pulse: { args: [session: number]; result: void }
   frame: { args: [session: number, sequence: number]; result: boolean }
   begin: {
-    args: [native: boolean, settings: VideoSettings, target: OutputTarget]
-    /** Null when the user cancels the save dialog. */
+    args: [
+      native: boolean,
+      settings: VideoSettings,
+      target: OutputTarget,
+      /** Index into the last speakers reply. Only for sound. */
+      speaker: number | null,
+    ]
+    /** Null when the user cancels the save dialog or the camera setup. */
     result: RecordingInfo | null
   }
   write: { args: [data: ArrayBuffer]; result: void }
-  finish: { args: []; result: boolean }
+  finish: { args: [target: OutputTarget]; result: boolean }
+  /** Playback devices other than the default one. */
+  speakers: { args: []; result: string[] }
   /** Shows the last finished recording in its folder. */
   reveal: { args: []; result: boolean }
   /** Moves the last finished recording to the recycle bin. */
@@ -52,6 +59,8 @@ export type IpcChannel = keyof IpcRequests
 export interface IpcEvents {
   'capture-lost': [id: number]
   cover: [reason: CoverReason, session: number]
+  /** An output stopped by itself, or its window was closed. */
+  ended: [target: OutputTarget]
 }
 
 /** API exposed to the dashboard as window.shield. */
@@ -70,12 +79,15 @@ export interface ShieldApi {
     native: boolean,
     settings: VideoSettings,
     target: OutputTarget,
+    speaker: number | null,
   ): Promise<RecordingInfo | null>
   write(data: ArrayBuffer): Promise<void>
-  finish(): Promise<boolean>
+  finish(target: OutputTarget): Promise<boolean>
+  speakers(): Promise<string[]>
   reveal(): Promise<boolean>
   discard(): Promise<boolean>
   update(): Promise<UpdateResult>
   onLoss(listener: () => void): () => void
+  onEnded(listener: (target: OutputTarget) => void): () => void
   onCover(listener: (reason: CoverReason, session: number) => void): () => void
 }

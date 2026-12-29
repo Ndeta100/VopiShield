@@ -44,6 +44,7 @@ jobs:
           name: native-binaries
           path: |
             build/*.exe
+            build/*.dll
             build/*.node
 
 # The smoke test needs a GPU and an interactive desktop. Run it locally.

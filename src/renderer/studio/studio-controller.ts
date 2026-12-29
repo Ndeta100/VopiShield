@@ -6,8 +6,10 @@ import {
 } from '../../shared/limits'
 import {
   DEFAULT_VIDEO_SETTINGS,
+  SHARE_TARGETS,
   type Mask,
   type OutputTarget,
+  type ShareTarget,
   type VideoSettings,
 } from '../../shared/schemas'
 import { box, drawCover, drawPractice, paint, type Point } from '../lib/frames'
@@ -20,6 +22,7 @@ import { adjust, grab, MIN_MASK_SIZE, nudge, type Grip } from './mask-geometry'
  * for output. covered: shield on. review: private preview, output covered.
  */
 export type Mode = 'idle' | 'loading' | 'preview' | 'covered' | 'review'
+export type SharePhase = 'off' | 'starting' | 'on' | 'stopping'
 export type RecordPhase =
   'idle' | 'starting' | 'warming' | 'recording' | 'saving'
 
@@ -37,7 +40,12 @@ export interface StudioState {
   online: boolean
   shortcut: boolean
   settings: VideoSettings
+  /** The file being recorded. */
   info: RecordingInfo | null
+  shares: Readonly<Record<ShareTarget, SharePhase>>
+  /** Playback devices for shared sound, and the chosen index. */
+  speakers: readonly string[]
+  speaker: number | null
   /** A finished file can be shown or deleted. */
   saved: boolean
   seconds: number
@@ -57,10 +65,19 @@ export const INITIAL_STATE: StudioState = {
   shortcut: false,
   settings: DEFAULT_VIDEO_SETTINGS,
   info: null,
+  shares: { live: 'off', camera: 'off', sound: 'off' },
+  speakers: [],
+  speaker: null,
   saved: false,
   seconds: 0,
   notice: '',
 }
+
+export const isSharing = ({ shares }: StudioState): boolean =>
+  SHARE_TARGETS.some((target) => shares[target] !== 'off')
+/** The source, masks and settings are frozen while any output runs. */
+export const isBusy = (state: StudioState): boolean =>
+  state.phase !== 'idle' || isSharing(state)
 
 /** DOM access, injected so the approval logic can be tested without one. */
 export interface StudioEnvironment {
@@ -77,6 +94,16 @@ const UPDATE_NOTICES = {
   current: 'You have the latest version.',
   unavailable: 'Updates are only available in the installed app, while idle.',
   failed: 'Could not check for updates. Try again later.',
+}
+const SHARE_FAILED = {
+  live: 'Could not open the live window. Check the preview and try again.',
+  camera: 'Could not start the camera. Check the preview and try again.',
+  sound: 'Could not play the sound. Choose another device and try again.',
+}
+const SHARE_ENDED = {
+  live: 'Live window closed.',
+  camera: 'Camera stopped.',
+  sound: 'Shared sound stopped.',
 }
 const SAVED = 'Recording saved to your chosen file.'
 const INTERRUPTED = 'Recording interrupted. The file may be incomplete.'
@@ -121,6 +148,8 @@ export class StudioController {
   #edit: object | null = null
   #drag: { start: Point; end: Point; grip: Grip | null } | null = null
   #demo: DemoRecorder | null = null
+  /** Only one output may start at a time: starting can wait for a dialog. */
+  #starting = false
 
   #deadline: Timer | undefined
   #pulse: Timer | undefined
@@ -157,11 +186,18 @@ export class StudioController {
     const offLoss = this.#api.onLoss(() => {
       if (this.#state.mode !== 'loading') this.#lost()
     })
+    const offEnded = this.#api.onEnded((target) => {
+      if (target === 'file') {
+        this.hide('Recording stopped.')
+        void this.stopRecording()
+      } else void this.stopShare(target)
+    })
     const offCover = this.#api.onCover((reason, session) =>
       this.#onCover(reason, session),
     )
     return () => {
       offLoss()
+      offEnded()
       offCover()
       this.#reset()
     }
@@ -216,8 +252,8 @@ export class StudioController {
   /** Shows a private preview while the output stays covered. */
   async review(): Promise<void> {
     if (!(await this.#prepare())) return
-    const recording = this.#state.info !== null
-    this.#set({ notice: '', mode: recording ? 'review' : 'preview' })
+    const active = this.#active
+    this.#set({ notice: '', mode: active ? 'review' : 'preview' })
     this.#render()
   }
 
@@ -225,7 +261,7 @@ export class StudioController {
     if (this.#resuming) return
     this.#resuming = true
     try {
-      if (this.#state.info && !(await this.#arm())) return
+      if (this.#active && !(await this.#arm())) return
       this.#set({ notice: '', mode: 'preview' })
       this.#render()
     } finally {
@@ -234,7 +270,7 @@ export class StudioController {
   }
 
   updateSettings(change: Partial<VideoSettings>): void {
-    if (this.#state.phase !== 'idle') return
+    if (isBusy(this.#state)) return
     const settings = { ...this.#state.settings, ...change }
     this.#set({ settings })
     saveSettings(settings)
@@ -247,8 +283,8 @@ export class StudioController {
 
   /** Returns true when the pointer should be captured. */
   startMask(point: Point): boolean {
-    const { drawing, mode, phase } = this.#state
-    if (mode !== 'preview' || phase !== 'idle' || this.#edit) return false
+    const { drawing, mode } = this.#state
+    if (mode !== 'preview' || isBusy(this.#state) || this.#edit) return false
     const grip = drawing ? null : grab(this.#state.masks, point)
     if (!drawing) this.#set({ selected: grip?.index ?? null })
     if (!drawing && !grip) return false
@@ -299,17 +335,19 @@ export class StudioController {
     return this.#applyMasks(this.#state.masks.filter((_, i) => i !== index))
   }
 
-  async startRecording(target: OutputTarget = 'file'): Promise<void> {
+  async startRecording(): Promise<void> {
     const { mode, phase, drawing, native, settings } = this.#state
-    if (this.#edit || mode !== 'preview' || phase !== 'idle' || drawing) return
+    if (mode !== 'preview' || phase !== 'idle' || drawing) return
+    if (this.#edit || this.#starting) return
+    this.#starting = true
     this.#set({ notice: '', phase: 'starting', saved: false, selected: null })
     const epoch = this.#epoch
     let info: RecordingInfo | null = null
     try {
-      info = await this.#api.begin(native, settings, target)
+      info = await this.#api.begin(native, settings, 'file', null)
       if (!info) return this.#set({ phase: 'idle' })
       // The user may have covered the source while the save dialog was open.
-      if (epoch !== this.#epoch || !(await this.#arm()))
+      if (epoch !== this.#epoch || !(await this.#join()))
         throw new Error('Source changed')
       drawCover(context2d(this.#output))
       if (!native) this.#startDemo()
@@ -317,28 +355,83 @@ export class StudioController {
       this.#startClock()
       this.#render()
     } catch {
-      this.#invalidate()
-      if (info) await this.#api.finish().catch(() => false)
+      if (!isSharing(this.#state)) this.#invalidate()
+      if (info) await this.#api.finish('file').catch(() => false)
       this.#set({
         info: null,
         phase: 'idle',
-        notice:
-          target === 'live'
-            ? 'Could not open the live window. Check the preview and try again.'
-            : 'Could not start. Choose a new filename and check the preview.',
+        notice: 'Could not start. Choose a new filename and check the preview.',
       })
+    } finally {
+      this.#starting = false
     }
+  }
+
+  /** Starts an output for other apps, next to any that already run. */
+  async startShare(target: ShareTarget): Promise<void> {
+    const { mode, drawing, native, settings, shares, speaker } = this.#state
+    if (mode !== 'preview' || !native || drawing || shares[target] !== 'off')
+      return
+    if (this.#edit || this.#starting) return
+    if (target === 'sound' && speaker === null) return
+    this.#starting = true
+    this.#setShare(target, 'starting')
+    this.#set({ notice: '', selected: null })
+    const epoch = this.#epoch
+    let begun = false
+    try {
+      begun = !!(await this.#api.begin(
+        native,
+        settings,
+        target,
+        target === 'sound' ? speaker : null,
+      ))
+      if (!begun) return this.#setShare(target, 'off')
+      if (epoch !== this.#epoch || !(await this.#join()))
+        throw new Error('Source changed')
+      this.#setShare(target, 'on')
+    } catch {
+      if (begun) await this.#api.finish(target).catch(() => false)
+      this.#setShare(target, 'off')
+      if (!this.#active) this.#invalidate()
+      this.notify(SHARE_FAILED[target])
+    } finally {
+      this.#starting = false
+    }
+  }
+
+  async stopShare(target: ShareTarget): Promise<void> {
+    if (this.#state.shares[target] !== 'on') return
+    this.#setShare(target, 'stopping')
+    if (this.#isLast(target)) this.#invalidate()
+    await this.#api.finish(target).catch(() => false)
+    this.#setShare(target, 'off')
+    this.notify(SHARE_ENDED[target])
+  }
+
+  /** Reads the playback devices again, because they come and go. */
+  async loadSpeakers(): Promise<void> {
+    const speakers = await this.#api.speakers().catch(() => [])
+    const { shares, speaker } = this.#state
+    if (shares.sound !== 'off') return
+    const name = speaker === null ? null : this.#state.speakers[speaker]
+    const kept = speakers.findIndex((one) => one === name)
+    this.#set({ speakers, speaker: kept < 0 ? null : kept })
+  }
+
+  chooseSpeaker(index: number | null): void {
+    if (this.#state.shares.sound === 'off') this.#set({ speaker: index })
   }
 
   async stopRecording(): Promise<void> {
     const { info, phase } = this.#state
     if (!info || phase === 'saving') return
-    this.#invalidate()
+    if (this.#isLast('file')) this.#invalidate()
     clearInterval(this.#clock)
     this.#set({ phase: 'saving' })
     // The demo reports back through onStopped once its last chunk is flushed.
     if (this.#demo) return this.#demo.stop()
-    this.#finished(await this.#api.finish().catch(() => false))
+    this.#finished(await this.#api.finish('file').catch(() => false))
   }
 
   async revealRecording(): Promise<void> {
@@ -371,24 +464,35 @@ export class StudioController {
     for (const listener of this.#listeners) listener()
   }
 
+  #setShare(target: ShareTarget, phase: SharePhase): void {
+    this.#set({ shares: { ...this.#state.shares, [target]: phase } })
+  }
+
+  /** At least one output is running and follows the approval. */
+  get #active(): boolean {
+    const { info, shares } = this.#state
+    return info !== null || SHARE_TARGETS.some((one) => shares[one] === 'on')
+  }
+
+  #isLast(target: OutputTarget): boolean {
+    const { info, shares } = this.#state
+    return (
+      (target === 'file' || info === null) &&
+      SHARE_TARGETS.every((one) => one === target || shares[one] !== 'on')
+    )
+  }
+
   #coverPreview(): void {
     if (this.#preview) drawCover(context2d(this.#preview))
   }
 
   #finished(ok: boolean): void {
-    const live = this.#state.info?.format === 'Live window'
     this.#set({
       info: null,
-      saved: !live,
+      saved: true,
       phase: 'idle',
       seconds: 0,
-      notice: live
-        ? ok
-          ? 'Live output closed.'
-          : 'Live output stopped unexpectedly. Nothing more is shown.'
-        : ok
-          ? SAVED
-          : INTERRUPTED,
+      notice: ok ? SAVED : INTERRUPTED,
     })
   }
 
@@ -440,14 +544,10 @@ export class StudioController {
         if (!stale)
           this.hide('Frame timeout. Review the window before resuming.')
         break
-      case 'recorder':
-        this.hide('Output stopped.')
-        void this.stopRecording()
-        break
       case 'offline':
         this.#set({ online: false, shortcut: false })
         this.hide(
-          'Native guard offline. Stop the recording and restart VopiShield.',
+          'Native guard offline. Stop every output and restart VopiShield.',
         )
         break
       case 'shortcut':
@@ -498,6 +598,11 @@ export class StudioController {
     return true
   }
 
+  /** Uses the current approval, or asks for one if nothing runs yet. */
+  #join(): Promise<boolean> {
+    return this.#armed ? Promise.resolve(true) : this.#arm()
+  }
+
   async #arm(): Promise<boolean> {
     const epoch = this.#epoch
     if (this.#session === null && !(await this.#prepare())) return false
@@ -527,7 +632,8 @@ export class StudioController {
   }
 
   async #applyMasks(masks: readonly Mask[]): Promise<void> {
-    if (this.#edit || this.#state.info || this.#state.mode !== 'preview') return
+    if (this.#edit || isBusy(this.#state)) return
+    if (this.#state.mode !== 'preview') return
     this.#drag = null
     this.#set({ drawing: false })
     if (this.#state.native) {
@@ -574,7 +680,7 @@ export class StudioController {
     this.#invalidate()
     clearInterval(this.#clock)
     clearInterval(this.#coverTimer)
-    const closed = await this.#api.finish().catch(() => false)
+    const closed = await this.#api.finish('file').catch(() => false)
     this.#demo = null
     this.#finished(ok && closed)
   }
@@ -613,8 +719,8 @@ export class StudioController {
       const { start, end, grip } = this.#drag
       return grip ? adjust(grip, start, end) : box(start, end)
     }
-    const { selected, masks, phase } = this.#state
-    return selected !== null && phase === 'idle'
+    const { selected, masks } = this.#state
+    return selected !== null && !isBusy(this.#state)
       ? (masks[selected] ?? null)
       : null
   }

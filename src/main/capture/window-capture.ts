@@ -27,8 +27,11 @@ export interface WindowCapture {
 
 const FIRST_FRAME_TIMEOUT_MS = 6000
 const HEARTBEAT_TIMEOUT_MS = 1250
-/** Slots 0-2 belong to the preview pool and 3-5 to the output pool. */
-const FIRST_OUTPUT_SLOT = 3
+/**
+ * Slots 0-3 belong to the preview pool and 4-7 to the output pool: one for each
+ * output. Keep in step with poolSize in native/capture/capture.hpp.
+ */
+const FIRST_OUTPUT_SLOT = 4
 
 export function startWindowCapture(
   worker: Worker,

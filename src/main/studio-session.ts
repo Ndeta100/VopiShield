@@ -1,8 +1,14 @@
 import type { CoverReason, RecordingInfo } from '../shared/ipc'
-import type { Mask, OutputTarget, VideoSettings } from '../shared/schemas'
+import {
+  outputSchema,
+  type Mask,
+  type OutputTarget,
+  type VideoSettings,
+} from '../shared/schemas'
 import type { OutputSlot, WindowCapture } from './capture/window-capture'
 import type { GuardClient } from './guard/guard-client'
 import type { DemoFile } from './recording/demo-file'
+import { FrameBroker } from './recording/frame-broker'
 import { ENCODER_NAMES, type Codec, type Sink } from './recording/encoding'
 import type { NativeRecorder } from './recording/native-recorder'
 
@@ -15,13 +21,18 @@ export interface StudioDependencies {
     codec: Sink
     settings: VideoSettings
     audioWindow?: number
+    speaker?: string
     requestFrame(session: number, sequence: number): Promise<OutputSlot | null>
     onFault(reason: CoverReason, session: number): void
+    onEnded(): void
   }): NativeRecorder
+  /** False when the user declines to install the camera component. */
+  prepareCamera(): Promise<boolean>
   chooseDestination(native: boolean): Promise<string | null>
   selectEncoder(destination: string, settings: VideoSettings): Promise<Codec>
   openDemoFile(path: string): DemoFile
   notifyCover(reason: CoverReason, session: number): void
+  notifyEnded(target: OutputTarget): void
   notifyCaptureLost(id: number): void
 }
 
@@ -34,7 +45,9 @@ interface Route {
 }
 
 /**
- * Owns the source, the recording and the approval that connects them.
+ * Owns the source, the outputs and the approval that connects them. Outputs
+ * run in separate processes, so one can fail or stop without the others, but
+ * a cover always reaches all of them.
  *
  * Every await is followed by a check that the route is still the one the call
  * started with. Without it, a late reply could approve output that was covered
@@ -45,7 +58,11 @@ export class StudioSession {
   #capture: WindowCapture | null = null
   #windowId: number | null = null
   #route: Route | null = null
-  #recorder: NativeRecorder | null = null
+  readonly #recorders = new Map<OutputTarget, NativeRecorder>()
+  readonly #broker = new FrameBroker((session) => this.#render(session))
+  /** All outputs share one rendered size. */
+  #height = 0
+  #sequence = 0
   #demoFile: DemoFile | null = null
   #destination: string | null = null
   #lastFile: string | null = null
@@ -55,13 +72,13 @@ export class StudioSession {
   }
 
   get recording(): boolean {
-    return this.#recorder !== null || this.#demoFile !== null
+    return this.#recorders.size > 0 || this.#demoFile !== null
   }
 
-  /** Withdraws the current approval and covers the recording. */
+  /** Withdraws the current approval and covers every output. */
   revoke(): void {
     this.#route = null
-    this.#recorder?.cover()
+    for (const recorder of this.#recorders.values()) recorder.cover()
     this.#capture?.revoke()
   }
 
@@ -130,14 +147,20 @@ export class StudioSession {
       reply.value !== session
     )
       return false
-    if (route.source && !this.#recorder?.arm(session)) return false
+    if (route.source) {
+      // One that is still starting is armed by #beginNative instead.
+      const armed = [...this.#recorders.values()].filter((recorder) =>
+        recorder.arm(session),
+      )
+      if (!armed.length) return false
+    }
     route.armed = true
     return true
   }
 
   pulse(session: number): void {
-    if (this.#route?.armed && this.#route.session === session)
-      this.#recorder?.pulse(session)
+    if (!this.#route?.armed || this.#route.session !== session) return
+    for (const recorder of this.#recorders.values()) recorder.pulse(session)
   }
 
   /** Approves one demo snapshot. Windows never take this path. */
@@ -150,23 +173,27 @@ export class StudioSession {
     native: boolean,
     settings: VideoSettings,
     target: OutputTarget = 'file',
+    speaker: string | null = null,
   ): Promise<RecordingInfo | null> {
     const source = this.#capture
-    if (this.recording || native !== (source !== null))
-      throw new Error('Already recording')
-    if (target === 'live') {
-      if (!native) throw new Error('Live output needs a window')
-      return this.#beginNative(null, 'live', settings)
+    this.#assertCanBegin(target, native, source)
+    if (target !== 'file') {
+      if (!native) throw new Error('Sharing needs a window')
+      if ((target === 'sound') !== (speaker !== null))
+        throw new Error('Choose a playback device for sound')
+      if (target === 'camera' && !(await this.#deps.prepareCamera()))
+        return null
+      this.#assertCanBegin(target, native, source)
+      return this.#beginNative(target, null, target, settings, speaker)
     }
     const destination = await this.#deps.chooseDestination(native)
     if (!destination) return null
     const codec = native
       ? await this.#deps.selectEncoder(destination, settings)
       : null
-    if (this.recording || source !== this.#capture)
-      throw new Error('Source changed')
+    this.#assertCanBegin(target, native, source)
 
-    if (codec) return this.#beginNative(destination, codec, settings)
+    if (codec) return this.#beginNative(target, destination, codec, settings)
     if (!/\.webm$/i.test(destination)) throw new Error('Choose a WebM file')
     this.#demoFile = this.#deps.openDemoFile(destination)
     this.#destination = destination
@@ -178,24 +205,37 @@ export class StudioSession {
     this.#demoFile.write(data)
   }
 
-  /** Resolves to true only when the file was finalized cleanly. */
-  async finish(): Promise<boolean> {
-    this.revoke()
-    if (this.#recorder) {
-      const recorder = this.#recorder
-      const ok = await recorder.stop()
-      if (this.#recorder === recorder) this.#recorder = null
+  /**
+   * Stops one output. The others keep their approval. Resolves to true only
+   * when the output ended cleanly.
+   */
+  async finish(target: OutputTarget): Promise<boolean> {
+    const recorder = this.#recorders.get(target)
+    if (!recorder) {
+      if (target !== 'file' || !this.#demoFile) return false
+      this.revoke()
+      this.#closeDemoFile()
       this.#rememberFile()
-      return ok
+      return true
     }
-    this.#closeDemoFile()
-    this.#rememberFile()
-    return true
+    if (this.#recorders.size === 1) this.revoke()
+    else recorder.cover()
+    const ok = await recorder.stop()
+    if (this.#recorders.get(target) === recorder) this.#recorders.delete(target)
+    // Two outputs can stop at once. Nothing may stay approved after the last.
+    if (!this.recording) this.revoke()
+    if (target === 'file') this.#rememberFile()
+    return ok
+  }
+
+  async finishAll(): Promise<void> {
+    this.revoke()
+    await Promise.all(outputSchema.options.map((target) => this.finish(target)))
   }
 
   /** The last finished file. The dashboard can act on it but never name it. */
   get lastFile(): string | null {
-    return this.recording ? null : this.#lastFile
+    return this.#destination === null ? this.#lastFile : null
   }
 
   forgetLastFile(): void {
@@ -207,33 +247,59 @@ export class StudioSession {
     this.#capture?.pausePreview(paused)
   }
 
+  /** Checked again after every await, because each one can take minutes. */
+  #assertCanBegin(
+    target: OutputTarget,
+    native: boolean,
+    source: WindowCapture | null,
+  ): void {
+    if (this.#recorders.has(target) || this.#demoFile)
+      throw new Error('Already running')
+    if (native !== (source !== null) || source !== this.#capture)
+      throw new Error('Source changed')
+  }
+
   async #beginNative(
+    target: OutputTarget,
     destination: string | null,
     codec: Sink,
     settings: VideoSettings,
+    speaker: string | null = null,
   ): Promise<RecordingInfo> {
+    if (this.#recorders.size && settings.height !== this.#height)
+      throw new Error('Outputs must share one resolution')
+    this.#height = settings.height
+    const audio = speaker !== null || (target === 'file' && settings.audio)
     const recorder = this.#deps.startRecorder({
       destination,
       codec,
       settings,
-      ...(settings.audio && codec !== 'live' && this.#windowId !== null
+      ...(audio && this.#windowId !== null
         ? { audioWindow: this.#windowId }
         : {}),
-      requestFrame: (session, sequence) =>
-        this.#requestSlot(session, sequence, settings.height),
-      onFault: (reason, session) => this.fault(reason, session),
+      ...(speaker !== null ? { speaker } : {}),
+      requestFrame: (session) => this.#broker.request(session),
+      onFault: (reason, session) => {
+        // A late timeout must not cover the session that replaced it.
+        if (this.#route?.session === session) this.fault(reason, session)
+      },
+      onEnded: () => this.#deps.notifyEnded(target),
     })
-    this.#recorder = recorder
-    if (!(await recorder.ready) || this.#recorder !== recorder) {
-      if (this.#recorder === recorder) this.#recorder = null
+    this.#recorders.set(target, recorder)
+    if (!(await recorder.ready) || this.#recorders.get(target) !== recorder) {
+      if (this.#recorders.get(target) === recorder)
+        this.#recorders.delete(target)
       await recorder.stop()
-      throw new Error('Native recorder unavailable')
+      throw new Error('Native output unavailable')
     }
-    this.#destination = destination
-    if (codec === 'live')
-      return { encoder: 'Protected GPU output', format: 'Live window' }
+    if (target === 'file') this.#destination = destination
+    // Joins outputs that are already approved. Otherwise it stays covered.
+    if (this.#route?.armed && this.#route.source)
+      recorder.arm(this.#route.session)
+    if (target !== 'file')
+      return { encoder: 'Protected GPU output', format: 'Shared' }
     return {
-      encoder: ENCODER_NAMES[codec],
+      encoder: ENCODER_NAMES[codec as Codec],
       format: codec === 'vp8' ? 'WebM' : 'MP4',
     }
   }
@@ -258,14 +324,12 @@ export class StudioSession {
     return route
   }
 
-  async #requestSlot(
-    session: number,
-    sequence: number,
-    height: number,
-  ): Promise<OutputSlot | null> {
+  async #render(session: number): Promise<OutputSlot | null> {
+    // The guard only accepts rising numbers, whichever output is asking.
+    const sequence = ++this.#sequence
     const route = await this.#approve(session, sequence)
     if (!route?.source) return null
-    const slot = await route.source.output(session, sequence, height)
+    const slot = await route.source.output(session, sequence, this.#height)
     if (!slot) return null
     if (this.#route !== route || !this.#deps.guard.status.online) {
       slot.release()

@@ -1,6 +1,11 @@
-import { Cast, Square, Video } from 'lucide-react'
+import { Square, Video } from 'lucide-react'
 import { VIDEO_OPTIONS } from '../../shared/schemas'
-import type { StudioController, StudioState } from './studio-controller'
+import {
+  isBusy,
+  isSharing,
+  type StudioController,
+  type StudioState,
+} from './studio-controller'
 
 interface Props {
   controller: StudioController
@@ -17,28 +22,16 @@ export function RecordingBar({ controller, state }: Props) {
   const { mode, phase, native, online, drawing, applying } = state
   const busy = phase !== 'idle'
   const recording = phase === 'warming' || phase === 'recording'
-  const live = state.info?.format === 'Live window'
   const canStart = online && mode === 'preview' && !drawing && !applying
 
   return (
     <div className="line bottom">
-      {native && !busy ? (
+      {native && !isBusy(state) ? (
         <SettingsForm controller={controller} state={state} />
       ) : (
         <RecordingSummary state={state} />
       )}
       <span className="spacer" />
-      {native && !busy && (
-        <button
-          id="live"
-          disabled={!canStart}
-          title="Opens a protected window to share in OBS, Zoom, Teams or Discord"
-          onClick={() => void controller.startRecording('live')}
-        >
-          <Cast aria-hidden />
-          Go live
-        </button>
-      )}
       <button
         id="record"
         className={recording ? 'danger' : 'primary'}
@@ -53,9 +46,7 @@ export function RecordingBar({ controller, state }: Props) {
         {phase === 'warming'
           ? 'Stop startup'
           : phase === 'recording'
-            ? live
-              ? 'Stop live output'
-              : 'Stop recording'
+            ? 'Stop recording'
             : busy
               ? 'Please wait…'
               : 'Record video'}
@@ -116,11 +107,11 @@ function RecordingSummary({ state }: { state: StudioState }) {
         <p>Video only · No audio</p>
       </div>
     )
-  if (info?.format === 'Live window')
+  if (!info && isSharing(state))
     return (
       <div>
-        <strong>{`${settings.height}p · ${settings.fps} FPS · Live`}</strong>
-        <p>Share the window “VopiShield Live Output”</p>
+        <strong>{`${settings.height}p · ${settings.fps} FPS`}</strong>
+        <p>Settings are fixed while you share</p>
       </div>
     )
   return (

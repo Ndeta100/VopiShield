@@ -26,6 +26,7 @@ endif()
 add_subdirectory(guard)
 add_subdirectory(capture)
 add_subdirectory(recorder)
+add_subdirectory(camera)
 
 include(CTest)
 if(BUILD_TESTING)

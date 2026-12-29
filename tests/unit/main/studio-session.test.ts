@@ -35,13 +35,16 @@ function setup() {
     update: vi.fn(() => true),
     output: vi.fn((): Promise<OutputSlot | null> => Promise.resolve(slot)),
   }
-  const recorder = {
+  const createRecorder = () => ({
     ready: Promise.resolve(true),
     cover: vi.fn(),
     arm: vi.fn(() => true),
     pulse: vi.fn(),
     stop: vi.fn(() => Promise.resolve(true)),
-  }
+  })
+  /** The file recorder, and every other output in order of starting. */
+  const recorder = createRecorder()
+  const others: ReturnType<typeof createRecorder>[] = []
   const file = { write: vi.fn(), close: vi.fn() }
   let options: RecorderOptions | undefined
   let loseCapture = () => {}
@@ -53,7 +56,10 @@ function setup() {
     }),
     startRecorder: vi.fn((value: RecorderOptions) => {
       options = value
-      return recorder
+      if (value.destination || value.codec === 'live') return recorder
+      const other = createRecorder()
+      others.push(other)
+      return other
     }),
     chooseDestination: vi.fn((native: boolean): Promise<string | null> =>
       Promise.resolve(native ? 'clip.mp4' : 'clip.webm'),
@@ -62,6 +68,8 @@ function setup() {
     openDemoFile: vi.fn(() => file),
     notifyCover: vi.fn(),
     notifyCaptureLost: vi.fn(),
+    notifyEnded: vi.fn(),
+    prepareCamera: vi.fn(() => Promise.resolve(true)),
   } satisfies StudioDependencies
   const studio = new StudioSession(deps)
   return {
@@ -70,6 +78,7 @@ function setup() {
     status,
     capture,
     recorder,
+    others,
     slot,
     file,
     requestFrame: (id: number, sequence: number) =>
@@ -99,7 +108,9 @@ beforeEach(() => {
 describe('approval', () => {
   test('an armed window session delivers frames', async () => {
     const id = await t.record()
-    await expect(t.requestFrame(id, 1)).resolves.toBe(t.slot)
+    await expect(t.requestFrame(id, 1)).resolves.toMatchObject({
+      name: t.slot.name,
+    })
     expect(t.capture.output).toHaveBeenCalledWith(id, 1, 720)
   })
 
@@ -159,7 +170,9 @@ describe('approval', () => {
     const next = (await t.studio.preview(false))!
     await t.studio.arm(next)
     await expect(t.requestFrame(old, 5)).resolves.toBeNull()
-    await expect(t.requestFrame(next, 1)).resolves.toBe(t.slot)
+    await expect(t.requestFrame(next, 1)).resolves.toMatchObject({
+      name: t.slot.name,
+    })
   })
 
   test('heartbeats only reach the recorder for the armed session', async () => {
@@ -240,7 +253,7 @@ describe('recording lifecycle', () => {
   test('finishing covers first and reports an incomplete file', async () => {
     await t.record()
     t.recorder.stop.mockResolvedValue(false)
-    await expect(t.studio.finish()).resolves.toBe(false)
+    await expect(t.studio.finish('file')).resolves.toBe(false)
     expect(t.recorder.cover).toHaveBeenCalled()
     expect(t.studio.recording).toBe(false)
   })
@@ -255,7 +268,7 @@ describe('recording lifecycle', () => {
     const id = (await t.studio.preview(true))!
     await t.studio.arm(id)
     await expect(t.studio.approveDemoFrame(id, 1)).resolves.toBe(true)
-    await t.studio.finish()
+    await t.studio.finish('file')
     expect(t.file.close).toHaveBeenCalled()
     expect(() => t.studio.write(new ArrayBuffer(1))).toThrow('Not recording')
   })
@@ -272,8 +285,10 @@ describe('outputs', () => {
     const id = (await t.studio.preview(false))!
     await expect(t.requestFrame(id, 1)).resolves.toBeNull()
     await t.studio.arm(id)
-    await expect(t.requestFrame(id, 1)).resolves.toBe(t.slot)
-    await t.studio.finish()
+    await expect(t.requestFrame(id, 1)).resolves.toMatchObject({
+      name: t.slot.name,
+    })
+    await t.studio.finish('live')
     expect(t.studio.lastFile).toBeNull()
   })
 
@@ -286,7 +301,7 @@ describe('outputs', () => {
   test('sound is off unless requested, and tied to the window', async () => {
     await t.record()
     expect(t.deps.startRecorder.mock.lastCall![0].audioWindow).toBeUndefined()
-    await t.studio.finish()
+    await t.studio.finish('file')
     await t.studio.begin(true, { ...DEFAULT_VIDEO_SETTINGS, audio: true })
     expect(t.deps.startRecorder.mock.lastCall![0].audioWindow).toBe(100)
   })
@@ -294,9 +309,122 @@ describe('outputs', () => {
   test('only a finished file is offered to the dashboard', async () => {
     await t.record()
     expect(t.studio.lastFile).toBeNull()
-    await t.studio.finish()
+    await t.studio.finish('file')
     expect(t.studio.lastFile).toBe('clip.mp4')
     t.studio.forgetLastFile()
     expect(t.studio.lastFile).toBeNull()
+  })
+})
+
+describe('several outputs', () => {
+  const start = (target: 'camera' | 'sound', speaker: string | null = null) =>
+    t.studio.begin(true, DEFAULT_VIDEO_SETTINGS, target, speaker)
+
+  test('a new output joins the current approval', async () => {
+    const id = await t.record()
+    await start('camera')
+    expect(t.others[0]!.arm).toHaveBeenCalledWith(id)
+  })
+
+  test('an output started while covered stays covered', async () => {
+    await t.record()
+    t.studio.revoke()
+    await start('camera')
+    expect(t.others[0]!.arm).not.toHaveBeenCalled()
+  })
+
+  test('a cover during startup keeps the new output covered', async () => {
+    await t.record()
+    t.deps.prepareCamera.mockImplementationOnce(() => {
+      t.studio.revoke()
+      return Promise.resolve(true)
+    })
+    await start('camera')
+    expect(t.others[0]!.arm).not.toHaveBeenCalled()
+  })
+
+  test('one timeout covers every output', async () => {
+    const id = await t.record()
+    await start('camera')
+    await start('sound', 'device')
+    t.deps.startRecorder.mock.lastCall![0].onFault('timeout', id)
+    for (const output of [t.recorder, ...t.others])
+      expect(output.cover).toHaveBeenCalled()
+    expect(t.deps.notifyCover).toHaveBeenCalledWith('timeout', id)
+  })
+
+  test('a late timeout cannot cover the next session', async () => {
+    const old = await t.record()
+    const recorder = t.deps.startRecorder.mock.lastCall![0]
+    const next = (await t.studio.preview(false))!
+    await t.studio.arm(next)
+    recorder.onFault('timeout', old)
+    expect(t.deps.notifyCover).not.toHaveBeenCalled()
+    await expect(t.requestFrame(next, 1)).resolves.toMatchObject({
+      name: t.slot.name,
+    })
+  })
+
+  test('stopping one output leaves the others approved', async () => {
+    const id = await t.record()
+    await start('camera')
+    t.recorder.cover.mockClear()
+    await t.studio.finish('camera')
+    expect(t.others[0]!.cover).toHaveBeenCalled()
+    expect(t.recorder.cover).not.toHaveBeenCalled()
+    await expect(t.requestFrame(id, 1)).resolves.not.toBeNull()
+    await t.studio.finish('file')
+    await expect(t.requestFrame(id, 2)).resolves.toBeNull()
+    expect(t.studio.recording).toBe(false)
+  })
+
+  test('nothing stays approved when the last two stop together', async () => {
+    const id = await t.record()
+    await start('camera')
+    await Promise.all([t.studio.finish('camera'), t.studio.finish('file')])
+    await expect(t.requestFrame(id, 1)).resolves.toBeNull()
+  })
+
+  test('the same output cannot run twice', async () => {
+    await t.record()
+    await start('camera')
+    await expect(start('camera')).rejects.toThrow('Already running')
+  })
+
+  test('declining the camera setup starts nothing', async () => {
+    t.studio.select(100, 1)
+    t.deps.prepareCamera.mockResolvedValueOnce(false)
+    await expect(start('camera')).resolves.toBeNull()
+    expect(t.deps.startRecorder).not.toHaveBeenCalled()
+  })
+
+  test('losing the window during camera setup starts nothing', async () => {
+    t.studio.select(100, 1)
+    t.deps.prepareCamera.mockImplementationOnce(() => {
+      t.loseCapture()
+      return Promise.resolve(true)
+    })
+    await expect(start('camera')).rejects.toThrow('Source changed')
+    expect(t.deps.startRecorder).not.toHaveBeenCalled()
+  })
+
+  test('sound needs a device and follows the window', async () => {
+    t.studio.select(100, 1)
+    await expect(start('sound')).rejects.toThrow()
+    await start('sound', 'device')
+    expect(t.deps.startRecorder).toHaveBeenCalledWith(
+      expect.objectContaining({ audioWindow: 100, speaker: 'device' }),
+    )
+  })
+
+  test('outputs must share one resolution', async () => {
+    await t.record()
+    await expect(
+      t.studio.begin(
+        true,
+        { ...DEFAULT_VIDEO_SETTINGS, height: 1080 },
+        'camera',
+      ),
+    ).rejects.toThrow('resolution')
   })
 })

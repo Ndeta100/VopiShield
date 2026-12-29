@@ -29,7 +29,7 @@ struct Capture {
     ComPtr<Pool> pool;
     ComPtr<Session> session;
     // Separate pools prevent preview references from consuming output slots.
-    static constexpr int poolSize = 3;
+    static constexpr int poolSize = 4;
     std::array<Slot, 2 * poolSize> slots;
     OutputPass output;
     ComPtr<ID3D11Texture2D> masked;

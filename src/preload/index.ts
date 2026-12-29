@@ -140,10 +140,11 @@ const api: ShieldApi = {
   arm: (session) => invoke('arm', session),
   pulse: (session) => invoke('pulse', session),
   frame: (session, sequence) => invoke('frame', session, sequence),
-  begin: (native, settings, target) =>
-    invoke('begin', native, settings, target),
+  begin: (native, settings, target, speaker) =>
+    invoke('begin', native, settings, target, speaker),
   write: (data) => invoke('write', data),
-  finish: () => invoke('finish'),
+  finish: (target) => invoke('finish', target),
+  speakers: () => invoke('speakers'),
   reveal: () => invoke('reveal'),
   discard: () => invoke('discard'),
   update: () => invoke('update'),
@@ -153,6 +154,7 @@ const api: ShieldApi = {
       if (notifyLoss === listener) notifyLoss = null
     }
   },
+  onEnded: (listener) => on('ended', listener),
   onCover: (listener) => on('cover', listener),
 }
 contextBridge.exposeInMainWorld('shield', api)

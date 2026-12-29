@@ -5,6 +5,7 @@ export interface NativePaths {
   guard: string
   recorder: string
   capture: string
+  cameraSetup: string
   ffmpeg: string
 }
 
@@ -17,6 +18,7 @@ export function nativePaths(): NativePaths {
     guard: join(root, 'VopiShieldGuard.exe'),
     recorder: join(root, 'VopiRecorder.exe'),
     capture: join(root, 'VopiCapture.node'),
+    cameraSetup: join(root, 'VopiCameraSetup.exe'),
     ffmpeg: app.isPackaged
       ? join(root, 'ffmpeg.exe')
       : join(app.getAppPath(), 'node_modules/ffmpeg-static/ffmpeg.exe'),

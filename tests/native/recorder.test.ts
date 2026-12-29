@@ -72,6 +72,7 @@ test('a missing recorder binary settles instead of hanging', async () => {
     settings: DEFAULT_VIDEO_SETTINGS,
     requestFrame: () => Promise.resolve(null),
     onFault: () => {},
+    onEnded: () => {},
   })
   await expect(recorder.ready).resolves.toBe(false)
   await expect(recorder.stop()).resolves.toBe(false)

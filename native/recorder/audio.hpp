@@ -1,4 +1,5 @@
 #pragma once
+#include "adopt.hpp"
 #include "abi.hpp"
 #include "handle.hpp"
 #include "samples.hpp"
@@ -69,6 +70,17 @@ public:
 };
 } // namespace loopback
 
+inline WAVEFORMATEX waveFormat() {
+    WAVEFORMATEX format{};
+    format.wFormatTag = WAVE_FORMAT_PCM;
+    format.nChannels = Samples::channels;
+    format.nSamplesPerSec = Samples::rate;
+    format.wBitsPerSample = 16;
+    format.nBlockAlign = sizeof(Samples::Frame);
+    format.nAvgBytesPerSec = Samples::rate * sizeof(Samples::Frame);
+    return format;
+}
+
 // Captures one app and its child processes. Never the microphone or the rest
 // of the system.
 class AppAudio {
@@ -97,7 +109,7 @@ public:
         value.blob.cbSize = sizeof parameters;
         value.blob.pBlobData = reinterpret_cast<BYTE *>(&parameters);
         wgc::ComPtr<loopback::Handler> handler;
-        handler.Attach(new loopback::Handler());
+        handler = adopt(new loopback::Handler());
         wgc::ComPtr<loopback::Operation> operation;
         wgc::check(activate(L"VAD\\Process_Loopback", loopback::clientId, &value, handler.Get(),
                             operation.GetAddressOf()));
@@ -109,13 +121,7 @@ public:
         wgc::check(result);
         wgc::check(unknown->QueryInterface(loopback::clientId,
                                            reinterpret_cast<void **>(client.GetAddressOf())));
-        WAVEFORMATEX format{};
-        format.wFormatTag = WAVE_FORMAT_PCM;
-        format.nChannels = Samples::channels;
-        format.nSamplesPerSec = Samples::rate;
-        format.wBitsPerSample = 16;
-        format.nBlockAlign = sizeof(Samples::Frame);
-        format.nAvgBytesPerSec = Samples::rate * sizeof(Samples::Frame);
+        const WAVEFORMATEX format = waveFormat();
         wgc::check(
             client->Initialize(AUDCLNT_SHAREMODE_SHARED,
                                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,

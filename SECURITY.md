@@ -11,6 +11,9 @@
 
 - The dashboard is sandboxed, isolated from Node and limited by a content security policy. Network requests and permission prompts are denied. Its own window is hidden from screen capture, so a private review cannot leak into a full-screen share.
 - The app makes one kind of network request: an update check against GitHub Releases, only when the user selects **Check for updates**.
+- Every output is a separate process that covers itself. They share one approval, so a cover always reaches all of them.
+- The camera component runs inside the Windows camera service. It reads frames from one local pipe that only this user and the service can open, checks every size before using it, and shows its own cover after 250 ms without a frame.
+- Installing the camera is the only step that needs an administrator. The setup program carries the component inside itself and installs it to Program Files, where standard programs cannot replace it.
 - App sound is opt-in, limited to the selected app and its child processes, and silent whenever the picture is covered.
 - Main checks the sender and validates every payload in [ipc.ts](src/main/ipc.ts) before a handler runs.
 - Packaged builds ignore the test hook, disable Node flags and load code only from an integrity-checked archive.

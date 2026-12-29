@@ -83,7 +83,7 @@ export default async function smoke({
   wc.send('cover', 'shortcut', 0)
   await until('document.body.innerText.includes("Review window")')
   await js('document.querySelector(".empty button").click()')
-  await until('document.body.innerText.includes("Resume recording")')
+  await until('document.body.innerText.includes("Resume output")')
   await wait(1500)
   await click('record')
   await until('document.body.innerText.includes("Recording saved")')
@@ -139,7 +139,16 @@ export default async function smoke({
   async function record(id) {
     await until('!document.querySelector("#record").disabled')
     await click(id)
-    await until('/Stop (recording|live output)/.test(document.body.innerText)')
+    await until('document.body.innerText.includes("Stop recording")')
+  }
+  async function share(id, on) {
+    await until(`document.getElementById("${id}")?.disabled===false`)
+    await click(id)
+    // Without a source, the panel goes away once nothing is shared.
+    const label = on ? 'Stop' : 'Start'
+    await until(
+      `(document.getElementById("${id}")?.textContent??"Start")==="${label}"`,
+    )
   }
   async function shieldReviewResume() {
     await click('shield')
@@ -155,7 +164,14 @@ export default async function smoke({
   async function verifyLiveOutput() {
     const window = await createTarget(490, 310)
     await pickTarget()
-    await record('live')
+    await share('live', true)
+    // A recording can start and stop without touching the live window.
+    await record('record')
+    const recordingStarted = Date.now()
+    fs.writeFileSync(
+      path.join(screenshots, 'sharing.png'),
+      (await wc.capturePage()).toPNG(),
+    )
     const center = async () => {
       const sources = await desktopCapturer.getSources({
         types: ['window'],
@@ -186,6 +202,17 @@ export default async function smoke({
       throw Error(`Live output: expected ${state}, saw ${seen}`)
     }
     await expectOutput('video')
+    await wait(Math.max(0, 1500 - (Date.now() - recordingStarted)))
+    await click('record')
+    await until('document.body.innerText.includes("Recording saved")')
+    await expectOutput('video')
+    const { status, stderr } = spawnSync(
+      ffmpeg,
+      ['-v', 'error', '-i', file, '-f', 'null', '-'],
+      { encoding: 'utf8', windowsHide: true },
+    )
+    if (status !== 0 || stderr) throw Error('Parallel recording: ' + stderr)
+    fs.unlinkSync(file)
     await click('shield')
     await expectOutput('cover')
     await js('document.querySelector(".empty button").click()')
@@ -196,12 +223,113 @@ export default async function smoke({
     await expectOutput('video')
     window.destroy()
     await expectOutput('cover')
-    await click('record')
-    await until('document.body.innerText.includes("Live output closed")')
+    await share('live', false)
     await expectOutput('missing')
     console.log(
       'Live output passed: video, cover, private review, resume, source loss',
     )
+  }
+
+  const playTone = (window) =>
+    window.webContents.executeJavaScript(
+      `(()=>{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain()
+        g.gain.value=0.02;o.connect(g).connect(a.destination);o.start()
+        return a.resume()})()`,
+      true,
+    )
+
+  /** Needs a second playback device, so it is skipped on most CI machines. */
+  async function verifySharedSound() {
+    const window = await createTarget(490, 310)
+    await playTone(window)
+    await pickTarget()
+    const devices = await js('window.shield.speakers()')
+    if (!devices.length) {
+      window.destroy()
+      return console.log('Shared sound skipped: no second playback device')
+    }
+    await until(
+      'document.querySelector("#sound").closest(".share").querySelectorAll("option").length>1',
+    )
+    await js(`(()=>{
+      const select=document.querySelector("#sound").closest(".share").querySelector("select")
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(select,"0")
+      select.dispatchEvent(new Event("change",{bubbles:true}))
+    })()`)
+    await share('sound', true)
+    console.log('Shared sound on', Date.now())
+    await wait(1500)
+    await click('shield')
+    console.log('Shared sound covered', Date.now())
+    await wait(1500)
+    await share('sound', false)
+    window.destroy()
+    console.log('Shared sound passed')
+  }
+
+  /** Opens the camera in a separate browser session, like a video app does. */
+  async function verifyCamera() {
+    const setup = path.join(app.getAppPath(), 'build/VopiCameraSetup.exe')
+    if (spawnSync(setup, ['status'], { windowsHide: true }).status !== 0)
+      return console.log('Camera skipped: VopiShield Camera is not installed')
+    const window = await createTarget(490, 310)
+    await pickTarget()
+    await share('camera', true)
+
+    const viewer = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        partition: 'camera-viewer',
+        backgroundThrottling: false,
+      },
+    })
+    viewer.webContents.session.setPermissionRequestHandler(
+      (_wc, _type, reply) => reply(true),
+    )
+    viewer.webContents.session.setPermissionCheckHandler(() => true)
+    await viewer.loadFile(path.join(app.getAppPath(), 'tests/e2e/blank.html'))
+    const view = (code) => viewer.webContents.executeJavaScript(code, true)
+    const size = await view(`(async()=>{
+      const all=await navigator.mediaDevices.enumerateDevices()
+      const one=all.find(d=>d.kind==='videoinput'&&d.label.startsWith('VopiShield Camera'))
+      if(!one)throw Error('Camera not listed: '+all.map(d=>d.label))
+      const stream=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:one.deviceId},width:1280,height:720}})
+      window.video=document.createElement('video');video.muted=true;video.srcObject=stream;await video.play()
+      window.canvas=new OffscreenCanvas(64,36)
+      window.pixel=()=>{const c=canvas.getContext('2d',{willReadFrequently:true});c.drawImage(video,0,0,64,36);return [...c.getImageData(32,25,1,1).data]}
+      return [video.videoWidth,video.videoHeight]
+    })()`)
+    async function expectCamera(state) {
+      let seen
+      for (let i = 0; i < 40; i++) {
+        const [red, green, blue] = (seen = await view('pixel()'))
+        const now =
+          red > 160 && green < 90
+            ? 'video'
+            : red < 55 && blue < 75
+              ? 'cover'
+              : ''
+        if (now === state) return
+        await wait(50)
+      }
+      throw Error(`Camera: expected ${state}, saw ${seen}`)
+    }
+    await expectCamera('video')
+    const pressed = Date.now()
+    await click('shield')
+    await expectCamera('cover')
+    const delay = Date.now() - pressed
+    await js('document.querySelector(".empty button").click()')
+    await until('document.querySelector(".review button")')
+    await wait(500)
+    await expectCamera('cover')
+    await js('document.querySelector(".review button").click()')
+    await expectCamera('video')
+    window.destroy()
+    await expectCamera('cover')
+    await share('camera', false)
+    viewer.destroy()
+    console.log('Camera passed', { size, coverDelayMs: delay })
   }
 
   async function verifyCrashRecovery() {
@@ -231,12 +359,7 @@ export default async function smoke({
   /** Plays a quiet tone and checks that covering also silences the file. */
   async function verifySound() {
     const window = await createTarget(490, 310)
-    await window.webContents.executeJavaScript(
-      `(()=>{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain()
-        g.gain.value=0.02;o.connect(g).connect(a.destination);o.start()
-        return a.resume()})()`,
-      true,
-    )
+    await playTone(window)
     await pickTarget()
     await configure(720, 30, 4)
     await click('video-audio')
@@ -433,7 +556,7 @@ export default async function smoke({
   await click('shield')
   await until('document.body.innerText.includes("Review window")')
   await js('document.querySelector(".empty button").click()')
-  await until('document.body.innerText.includes("Resume recording")')
+  await until('document.body.innerText.includes("Resume output")')
   await target.webContents.executeJavaScript(
     'document.body.style.background="lime"',
   )
@@ -528,6 +651,8 @@ export default async function smoke({
   console.log('Synthetic window capture and loss passed')
   await verifyLiveOutput()
   await verifySound()
+  await verifySharedSound()
+  await verifyCamera()
   await verifyCrashRecovery()
   const portrait = await createTarget(360, 580)
   await pickTarget()
@@ -543,7 +668,7 @@ export default async function smoke({
   await until('document.body.innerText.includes("Review window")')
   await wait(950)
   await js('document.querySelector(".empty button").click()')
-  await until('document.body.innerText.includes("Resume recording")')
+  await until('document.body.innerText.includes("Resume output")')
   await js('document.querySelector(".review button").click()')
   await until(
     '!document.querySelector(".review")&&!document.querySelector(".empty")',
