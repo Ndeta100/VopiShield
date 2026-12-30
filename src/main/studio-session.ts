@@ -45,6 +45,8 @@ export interface StudioDependencies {
   }): NativeRecorder
   /** False when the user declines to install the camera component. */
   prepareCamera(): Promise<boolean>
+  /** The recording is complete on disk. */
+  onFileFinished?: () => void
   chooseDestination(native: boolean): Promise<string | null>
   selectEncoder(
     destination: string,
@@ -436,6 +438,7 @@ export class StudioSession {
   }
 
   #rememberFile(): void {
+    if (this.#destination) this.#deps.onFileFinished?.()
     if (this.#destination) this.#lastFile = this.#destination
     this.#destination = null
   }

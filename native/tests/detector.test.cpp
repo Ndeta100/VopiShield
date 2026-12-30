@@ -103,6 +103,20 @@ int main() {
             pixel = static_cast<std::uint8_t>(255 - (255 - pixel) / 5);
         detector.submit(9, faint.data(), width);
         CHECK(hidden(detector, 9) == 1);
+        // Private text that is cut off by the edge, while the rest changes. Its
+        // cover must not be added once more for every picture.
+        std::size_t covers = 0;
+        for (std::uint64_t i = 0; i < 60; ++i) {
+            const auto cut = page(L"Contact maria@example.com today", height - 19);
+            auto changing = cut;
+            for (int y = 20; y < 40; ++y)
+                std::fill_n(&changing[std::size_t(y) * width + 40 + i * 4], 8, std::uint8_t{0});
+            detector.submit(20 + i, changing.data(), width);
+            Sleep(10);
+            if (const auto now = detector.take())
+                covers = now->boxes.size();
+        }
+        CHECK(covers >= 1 && covers <= 6);
         // Noise like that of a video: letter-like shapes on uneven shades.
         auto video = page(L"", 0);
         std::uint32_t seed = 7;
@@ -113,8 +127,8 @@ int main() {
                 video[std::size_t(y) * width + x] =
                     static_cast<std::uint8_t>((x / 7 + y / 9) % 3 ? 200 + noise : 60 + noise);
             }
-        detector.submit(10, video.data(), width);
-        CHECK(hidden(detector, 10) == 0);
+        detector.submit(100, video.data(), width);
+        CHECK(hidden(detector, 100) == 0);
     } catch (HRESULT error) {
         CHECK(error == Detector::unavailable);
         std::puts("detector skipped: no readable language");

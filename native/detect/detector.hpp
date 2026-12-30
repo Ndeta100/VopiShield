@@ -252,6 +252,26 @@ private:
                    names(line.box, value.box);
         });
     }
+    // Adds a box unless it is covered already. A cut off line keeps the boxes of
+    // the last picture, so without this the list would grow with every picture.
+    static void add(std::vector<Box> &list, Box box) {
+        for (std::size_t i = 0; i < list.size();) {
+            const Box &old = list[i];
+            const bool same = old.top == box.top && old.bottom == box.bottom &&
+                              old.left <= box.right && box.left <= old.right;
+            if (same) {
+                box.left = std::min(box.left, old.left);
+                box.right = std::max(box.right, old.right);
+                list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+                i = 0;
+            } else if (old.left <= box.left && old.top <= box.top && old.right >= box.right &&
+                       old.bottom >= box.bottom)
+                return;
+            else
+                ++i;
+        }
+        list.push_back(box);
+    }
     static bool touches(const Box &a, const Box &b) {
         return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     }
@@ -370,7 +390,7 @@ private:
                 if (line.box.top <= 3 || line.box.bottom >= height - 3 || line.fresh)
                     for (const Box &box : kept)
                         if (touches(box, line.box))
-                            secrets.push_back({box.left, line.box.top, box.right, line.box.bottom});
+                            add(secrets, {box.left, line.box.top, box.right, line.box.bottom});
                 const auto known = cache.find(line.key);
                 if (known == cache.end()) {
                     if (line.plain) {
@@ -382,7 +402,7 @@ private:
                 ages.splice(ages.begin(), ages, known->second.age);
                 if (known->second.named) {
                     ++found.hidden;
-                    secrets.push_back(line.box);
+                    add(secrets, line.box);
                     continue;
                 }
                 if (known->second.role.value && line.plain && mayBeNamed(lines, line))
@@ -394,7 +414,7 @@ private:
                     if (span.kind == Kind::unread)
                         found.boxes.push_back(box);
                     else
-                        secrets.push_back(box);
+                        add(secrets, box);
                 }
             }
             found.boxes.insert(found.boxes.end(), secrets.begin(), secrets.end());

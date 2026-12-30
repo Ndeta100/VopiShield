@@ -1,4 +1,5 @@
 #pragma once
+#include "clear.hpp"
 #include "abi.hpp"
 #include "output.hpp"
 
@@ -60,10 +61,8 @@ public:
               const std::vector<D3D11_RECT> &covers) {
         constexpr float none[4]{}, all[4]{1, 1, 1, 1};
         context->ClearRenderTargetView(shown.Get(), none);
-        if (!areas.empty())
-            context->ClearView(shown.Get(), all, areas.data(), UINT(areas.size()));
-        if (!covers.empty())
-            context->ClearView(shown.Get(), none, covers.data(), UINT(covers.size()));
+        clearAreas(context, shown.Get(), all, areas);
+        clearAreas(context, shown.Get(), none, covers);
         context->RSSetViewports(1, &viewport);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(vertex.Get(), nullptr, 0);

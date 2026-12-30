@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, dialog, type BrowserWindow } from 'electron'
+import { app, dialog, shell, type BrowserWindow } from 'electron'
 import { createAssistant } from './assistant/create'
 import { ToolRunner } from './assistant/tool-runner'
 import type { CaptureWorkerData } from './capture/messages'
@@ -11,6 +11,7 @@ import { startWindowCapture } from './capture/window-capture'
 import { launchGuard, type GuardClient } from './guard/guard-client'
 import { Heartbeat } from './heartbeat'
 import { registerIpc, sendEvent } from './ipc'
+import { LastRun } from './last-run'
 import { logger } from './logger'
 import { nativePaths } from './paths'
 import { prepareCamera } from './recording/camera-setup'
@@ -57,6 +58,7 @@ let window: BrowserWindow | null = null
 let guard: GuardClient | null = null
 let studio: StudioSession | null = null
 let trimmer: Trimmer | null = null
+let lastRun: LastRun | null = null
 
 async function chooseDestination(
   parent: BrowserWindow,
@@ -86,6 +88,7 @@ function createStudio(
   return new StudioSession({
     guard: guardClient,
     openDemoFile,
+    onFileFinished: () => lastRun?.recordingTo(null),
     prepareCamera: () => prepareCamera(parent, paths.cameraSetup),
     chooseDestination: (native) => chooseDestination(parent, native),
     selectEncoder: (destination, planOf) =>
@@ -117,6 +120,7 @@ function createStudio(
     },
     startRecorder: (options) => {
       logger.info('Output with', options.codec, options.video)
+      if (options.destination) lastRun?.recordingTo(options.destination)
       return launchRecorder({
         ...options,
         binary: paths.recorder,
@@ -201,8 +205,27 @@ function recoverFromCrash(
   }
 }
 
+/** Windows closed the app without a word, so say it now. */
+async function reportCrash(
+  parent: BrowserWindow,
+  recording: string | null,
+): Promise<void> {
+  logger.error('The last run ended unexpectedly')
+  const { response } = await dialog.showMessageBox(parent, {
+    type: 'warning',
+    message: 'VopiShield closed unexpectedly last time.',
+    detail: recording
+      ? `Your recording was saved up to that moment:\n${recording}`
+      : 'No recording was running.',
+    buttons: recording ? ['OK', 'Show recording'] : ['OK'],
+  })
+  if (response === 1 && recording) shell.showItemInFolder(recording)
+}
+
 async function start(): Promise<void> {
   await app.whenReady()
+  const run = new LastRun(join(app.getPath('userData'), 'running'))
+  lastRun = run
   const main = createMainWindow(devServer)
   window = main
 
@@ -244,6 +267,7 @@ async function start(): Promise<void> {
 
   await guardClient.request('C')
   await loadDashboard(main, devServer)
+  if (run.crashed && !smokeTest) void reportCrash(main, run.recording)
 
   if (smokeDirectory) {
     const script = join(app.getAppPath(), 'tests/e2e/smoke.mjs')
@@ -273,6 +297,7 @@ if (app.requestSingleInstanceLock()) {
     trimmer?.cancel()
     void studio?.finishAll()
     guard?.close()
+    lastRun?.end()
   })
   start().catch((error: unknown) => {
     logger.error(error)

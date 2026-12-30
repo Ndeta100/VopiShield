@@ -1,4 +1,5 @@
 #pragma once
+#include "clear.hpp"
 #include "masks.hpp"
 #include "frost.hpp"
 #include "output.hpp"
@@ -403,8 +404,7 @@ struct Capture {
             shown.push_back({long(box.left), long(box.top), long(box.right), long(box.bottom)});
         }
         // Nothing reads this texture before the covers below are drawn.
-        if (!found.empty())
-            painter->ClearView(maskedTarget.Get(), cover, found.data(), UINT(found.size()));
+        clearAreas(painter.Get(), maskedTarget.Get(), cover, found);
         if (!style.frosted)
             return;
         if (!frost)

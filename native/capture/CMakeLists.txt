@@ -1,5 +1,5 @@
 # Loaded by a Node worker thread through the stable Node-API C ABI.
-add_library(VopiCapture MODULE addon.cpp capture.hpp frost.hpp masks.hpp output.hpp
+add_library(VopiCapture MODULE addon.cpp capture.hpp clear.hpp frost.hpp masks.hpp output.hpp
   page.hpp page_area.hpp watch.hpp)
 target_include_directories(VopiCapture SYSTEM PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../node_modules/node-api-headers/include")
